@@ -13,6 +13,7 @@ final class OverlayToolbarState: ObservableObject {
     @Published var lineWidth: Double = 3
     @Published var canUndo = false
     @Published var canRedo = false
+    @Published var hasEditableAnnotations = false
     @Published var characterHint = ""
 }
 
@@ -33,14 +34,16 @@ struct OverlayToolbarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 3) {
-                Button { onTool(.move) } label: {
-                    Image(systemName: "hand.raised")
-                        .frame(width: 29, height: 29)
-                        .background(state.activeTool == .move ? Color.blue : Color.clear, in: .rect(cornerRadius: 6))
-                        .contentShape(Rectangle())
+                if state.hasEditableAnnotations {
+                    Button { onTool(.move) } label: {
+                        Image(systemName: "hand.raised")
+                            .frame(width: 29, height: 29)
+                            .background(state.activeTool == .move ? Color.blue : Color.clear, in: .rect(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("编辑批注")
+                    .help("移动、缩放或旋转批注 (H)")
                 }
-                .accessibilityLabel("移动批注")
-                .help("移动批注 (H)")
                 ForEach(AnnotationTool.allCases) { tool in
                     Button { onTool(.annotate(tool)) } label: {
                         Group {
@@ -80,7 +83,7 @@ struct OverlayToolbarView: View {
             if state.activeTool != nil || state.canUndo || state.canRedo {
                 HStack(spacing: 9) {
                     if state.activeTool == .move {
-                        Text("拖动批注 · Esc 取消拖动 · 空格调整选区")
+                        Text("拖动批注移动 · 拖角点缩放 · 拖圆柄旋转")
                             .font(.system(size: 12))
                         separator
                     } else if state.activeTool == .annotate(.replaceCharacter) {

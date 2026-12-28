@@ -145,6 +145,37 @@ public struct AnnotationItem: Identifiable, Codable, Sendable, Equatable {
     public var originalText: String?
     public var stepNumber: Int?
 
+    // Omit identity values so annotations encoded before transforms still decode
+    // unchanged. A character replacement always belongs to its original pixels.
+    private var storedScale: CGFloat?
+    private var storedRotation: CGFloat?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, tool, color, lineWidth, points, text, originalText, stepNumber
+        case storedScale = "scale", storedRotation = "rotation"
+    }
+
+    public var scale: CGFloat {
+        get {
+            guard tool != .replaceCharacter, let storedScale, storedScale.isFinite, storedScale > 0 else { return 1 }
+            return storedScale
+        }
+        set {
+            storedScale = tool != .replaceCharacter && newValue.isFinite && newValue > 0 && newValue != 1 ? newValue : nil
+        }
+    }
+
+    /// Radians clockwise in the top-left coordinate system of the capture.
+    public var rotation: CGFloat {
+        get {
+            guard tool != .replaceCharacter, let storedRotation, storedRotation.isFinite else { return 0 }
+            return storedRotation
+        }
+        set {
+            storedRotation = tool != .replaceCharacter && newValue.isFinite && newValue != 0 ? newValue : nil
+        }
+    }
+
     public init(
         id: UUID = UUID(),
         tool: AnnotationTool,
@@ -153,7 +184,9 @@ public struct AnnotationItem: Identifiable, Codable, Sendable, Equatable {
         points: [CodablePoint],
         text: String? = nil,
         originalText: String? = nil,
-        stepNumber: Int? = nil
+        stepNumber: Int? = nil,
+        scale: CGFloat = 1,
+        rotation: CGFloat = 0
     ) {
         self.id = id
         self.tool = tool
@@ -163,6 +196,8 @@ public struct AnnotationItem: Identifiable, Codable, Sendable, Equatable {
         self.text = text
         self.originalText = originalText
         self.stepNumber = stepNumber
+        self.scale = scale
+        self.rotation = rotation
     }
 
     public var boundingRect: CGRect {

@@ -1,5 +1,4 @@
 import CoreGraphics
-import CoreImage
 import CoreText
 import Foundation
 
@@ -69,12 +68,10 @@ public enum AnnotationRenderer {
             context.translateBy(x: 0, y: CGFloat(pixelH))
             context.scaleBy(x: scaleX, y: -scaleY)
 
-            lazy var ciContext = CIContext(options: [.useSoftwareRenderer: false])
-
             for item in annotations {
                 switch item.tool {
                 case .mosaic:
-                    drawMosaic(item: item, baseImage: baseImage, scaleX: scaleX, scaleY: scaleY, in: context, ciContext: ciContext)
+                    drawMosaic(item: item, baseImage: baseImage, scaleX: scaleX, scaleY: scaleY, in: context)
                 case .replaceCharacter:
                     CharacterEditing.draw(item, base: baseImage, scaleX: scaleX, scaleY: scaleY, in: context)
                 default:
@@ -96,6 +93,12 @@ public enum AnnotationRenderer {
     }
 
     private static func drawVector(_ item: AnnotationItem, in context: CGContext) {
+        let transform = item.drawingTransform
+        if !transform.isIdentity {
+            context.saveGState()
+            context.concatenate(transform)
+        }
+        defer { if !transform.isIdentity { context.restoreGState() } }
         switch item.tool {
         case .rect, .ellipse: drawShape(item: item, in: context)
         case .arrow: drawArrow(item: item, in: context)
@@ -239,10 +242,13 @@ public enum AnnotationRenderer {
         baseImage: CGImage,
         scaleX: CGFloat,
         scaleY: CGFloat,
-        in ctx: CGContext,
-        ciContext: CIContext
+        in ctx: CGContext
     ) {
-        guard let clipPath = item.shape else { return }
+        // Transform the mask only. Sampling an unrotated crop from the final
+        // footprint keeps the source pixels in their original screen positions.
+        guard let mask = item.shape else { return }
+        var transform = item.drawingTransform
+        guard let clipPath = transform.isIdentity ? mask : mask.copy(using: &transform) else { return }
         let ptRect = clipPath.boundingBoxOfPath
 
         let pixelRect = CGRect(
@@ -252,27 +258,36 @@ public enum AnnotationRenderer {
             height: ptRect.height * scaleY
         ).integral.intersection(CGRect(x: 0, y: 0, width: baseImage.width, height: baseImage.height))
 
-        guard !pixelRect.isEmpty, let cropped = baseImage.cropping(to: pixelRect) else { return }
-
-        let ciInput = CIImage(cgImage: cropped)
-        let blockScale = max(10.0, CGFloat(item.lineWidth) * 4.5 * ((scaleX + scaleY) * 0.5))
-        guard let filter = CIFilter(name: "CIPixellate") else { return }
-        filter.setValue(ciInput, forKey: kCIInputImageKey)
-        filter.setValue(blockScale, forKey: kCIInputScaleKey)
-        filter.setValue(CIVector(x: ciInput.extent.midX, y: ciInput.extent.midY), forKey: kCIInputCenterKey)
-        guard let output = filter.outputImage?.cropped(to: ciInput.extent),
-              let pixellated = ciContext.createCGImage(output, from: ciInput.extent) else {
-            return
-        }
-
+        guard !pixelRect.isEmpty else { return }
         ctx.saveGState()
+        defer { ctx.restoreGState() }
         ctx.addPath(clipPath)
         ctx.clip()
-        // Flip back locally so CGContext.draw renders crop upright
-        ctx.translateBy(x: ptRect.minX, y: ptRect.maxY)
+
+        // Sample once per block and enlarge without interpolation. This also
+        // works in the absence of Core Image's rendering services.
+        let block = max(10.0, CGFloat(item.lineWidth) * 4.5 * ((scaleX + scaleY) * 0.5))
+        let width = max(1, Int((pixelRect.width / block).rounded()))
+        let height = max(1, Int((pixelRect.height / block).rounded()))
+        func cover() {
+            // Never silently reveal the original if allocation or sampling fails.
+            ctx.setFillColor(gray: 0.35, alpha: 1)
+            ctx.fill(ptRect)
+        }
+        guard let cropped = baseImage.cropping(to: pixelRect),
+              let tiles = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { cover(); return }
+        tiles.interpolationQuality = .high
+        tiles.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let pixellated = tiles.makeImage() else { cover(); return }
+        // The actual crop may have been rounded to pixels or clipped at an edge.
+        ctx.translateBy(x: pixelRect.minX / scaleX, y: pixelRect.maxY / scaleY)
         ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(pixellated, in: CGRect(x: 0, y: 0, width: ptRect.width, height: ptRect.height))
-        ctx.restoreGState()
+        ctx.interpolationQuality = .none
+        // Replace the source so translucent tiles cannot reveal the original detail.
+        ctx.setBlendMode(.copy)
+        ctx.draw(pixellated, in: CGRect(x: 0, y: 0, width: pixelRect.width / scaleX, height: pixelRect.height / scaleY))
     }
 
     private static func drawFlippedText(

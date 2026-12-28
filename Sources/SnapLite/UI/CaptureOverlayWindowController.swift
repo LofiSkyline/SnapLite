@@ -25,7 +25,13 @@ final class CaptureOverlayWindowController: NSObject {
     private var hoverRect: CGRect? { snapChoices.indices.contains(snapIndex) ? snapChoices[snapIndex] : nil }
     private var glyphs: [GlyphTarget] = []
     private var hoveredGlyph: GlyphTarget?
-    private var annotationHighlight: CGRect?
+    private var selectedAnnotationID: UUID?
+    private var hoveredAnnotationID: UUID?
+    private var selectedAnnotation: AnnotationItem? {
+        if case .moving(let drag) = gesture { return drag.preview }
+        guard let id = selectedAnnotationID else { return nil }
+        return content.document.items.first { $0.id == id }
+    }
     private var glyphTask: Task<Void, Never>?
     private var selection: CGRect? { content.rect }
     private var gesture: Gesture?
@@ -222,6 +228,7 @@ final class CaptureOverlayWindowController: NSObject {
         redraw()
         switch initialMode {
         case .standard:
+            updateAnnotationTools()
             positionToolbar()
             // Speculate only after mouse-up. Never write out an automatic result.
             content.recognize()
@@ -235,8 +242,10 @@ final class CaptureOverlayWindowController: NSObject {
 
     private func setTool(_ tool: OverlayTool?) {
         guard commitEditor() else { return }
+        guard tool != .move || state.hasEditableAnnotations else { return }
         state.activeTool = tool == state.activeTool ? nil : tool
-        annotationHighlight = nil
+        selectedAnnotationID = state.activeTool == .move ? content.lastEditableAnnotation?.id : nil
+        hoveredAnnotationID = nil
         clearGlyphs()
         if state.activeTool == .annotate(.replaceCharacter) { locateGlyphs() }
         moved(to: desktop.point(fromScreen: NSEvent.mouseLocation), suppressSnap: false)
@@ -261,11 +270,28 @@ final class CaptureOverlayWindowController: NSObject {
     private func changed() {
         state.canUndo = content.document.canUndo
         state.canRedo = content.document.canRedo
+        if gesture == nil { updateAnnotationTools() }
         clearGlyphs()
         if state.activeTool == .annotate(.replaceCharacter) { locateGlyphs() }
         if state.activeTool == .move { moved(to: currentPoint, suppressSnap: false) }
         if state.activeTool == nil { positionToolbar() }
         redraw()
+    }
+
+    private func updateAnnotationTools() {
+        let latest = content.lastEditableAnnotation
+        if state.activeTool == .move {
+            if latest == nil { state.activeTool = nil }
+            if selectedAnnotation == nil { selectedAnnotationID = latest?.id }
+            hoveredAnnotationID = nil
+        }
+        let showHand = latest != nil
+        if state.hasEditableAnnotations != showHand {
+            state.hasEditableAnnotations = showHand
+            // The first/last annotation changes the intrinsic toolbar width.
+            positionToolbar()
+            Task { @MainActor [weak self] in self?.positionToolbar() }
+        }
     }
 
     // MARK: Text and single-character editing
@@ -393,6 +419,7 @@ final class CaptureOverlayWindowController: NSObject {
         if event.keyCode == 53 {
             if case .moving = gesture {
                 gesture = nil
+                showBadge()
                 moved(to: currentPoint, suppressSnap: false)
                 redraw()
             } else if !event.isARepeat {
@@ -451,12 +478,20 @@ final class CaptureOverlayWindowController: NSObject {
         currentPoint = pt
         if let rect = selection {
             if state.activeTool == .move {
-                let box = content.annotation(at: pt)?.visualBounds
-                if annotationHighlight != box {
-                    annotationHighlight = box
+                let hover: UUID?
+                if let item = selectedAnnotation, let controls = AnnotationControls(item, in: rect),
+                   let handle = controls.hitTest(pt) {
+                    controls.cursor(for: handle).set()
+                    hover = nil
+                } else {
+                    let item = content.annotation(at: pt)
+                    (item == nil ? NSCursor.arrow : NSCursor.openHand).set()
+                    hover = item?.id == selectedAnnotationID ? nil : item?.id
+                }
+                if hoveredAnnotationID != hover {
+                    hoveredAnnotationID = hover
                     redraw()
                 }
-                (box == nil ? NSCursor.arrow : NSCursor.openHand).set()
                 return
             }
             let next = glyph(at: pt)
@@ -497,15 +532,21 @@ final class CaptureOverlayWindowController: NSObject {
         guard commitEditor() else { return }
         currentPoint = point
         if let canvas = canvas(at: point) { focus(canvas) }
-        // A missed grab must never move, resize or discard the screenshot.
+        // Handles can extend past the crop. Test them before the crop edges.
         if state.activeTool == .move, let selection {
-            guard let item = content.annotation(at: point) else {
-                moved(to: point, suppressSnap: false)
-                return
+            hoveredAnnotationID = nil
+            if let item = selectedAnnotation, let controls = AnnotationControls(item, in: selection),
+               let handle = controls.hitTest(point) {
+                gesture = .moving(AnnotationDrag(item, at: point, in: selection, handle: handle))
+                controls.cursor(for: handle).set()
+            } else if let item = content.annotation(at: point) {
+                selectedAnnotationID = item.id
+                gesture = .moving(AnnotationDrag(item, at: point, in: selection))
+                NSCursor.closedHand.set()
+            } else {
+                selectedAnnotationID = nil
+                NSCursor.arrow.set()
             }
-            gesture = .moving(AnnotationDrag(item, at: point, in: selection))
-            annotationHighlight = item.visualBounds
-            NSCursor.closedHand.set()
             redraw()
             return
         }
@@ -551,6 +592,9 @@ final class CaptureOverlayWindowController: NSObject {
         content.select(nil, newSelection: true)
         state.canUndo = false
         state.canRedo = false
+        state.hasEditableAnnotations = false
+        selectedAnnotationID = nil
+        hoveredAnnotationID = nil
         snapChoices = []
         toolbar?.removeFromSuperview()
         loupe.removeFromSuperview()
@@ -558,7 +602,7 @@ final class CaptureOverlayWindowController: NSObject {
         redraw()
     }
 
-    fileprivate func dragged(to point: CGPoint) {
+    fileprivate func dragged(to point: CGPoint, snapAngle: Bool = false) {
         guard let gesture else { return }
         let pt = CGPoint(x: min(max(0, point.x.rounded()), desktop.bounds.maxX),
                          y: min(max(0, point.y.rounded()), desktop.bounds.maxY))
@@ -572,9 +616,13 @@ final class CaptureOverlayWindowController: NSObject {
             clearGlyphs()
             content.select(handle.adjusting(initial, delta: delta, within: desktop.bounds, minimum: 10))
         case .moving(var drag):
-            drag.update(to: point)
+            drag.update(to: point, snap: snapAngle)
             self.gesture = .moving(drag)
-            annotationHighlight = drag.preview.visualBounds
+            switch drag.handle {
+            case .rotate: showBadge(String(format: "%.0f°", drag.preview.rotation * 180 / .pi))
+            case .scale: showBadge(String(format: "%.0f%%", drag.preview.scale * 100))
+            case .move: break
+            }
             redraw()
             return
         case .drawing:
@@ -590,14 +638,15 @@ final class CaptureOverlayWindowController: NSObject {
         redraw()
     }
 
-    fileprivate func released(at point: CGPoint) {
+    fileprivate func released(at point: CGPoint, snapAngle: Bool = false) {
         guard let gesture else { return }
         if case .moving(var drag) = gesture {
-            drag.update(to: point)
+            drag.update(to: point, snap: snapAngle)
             self.gesture = nil
             currentPoint = point
             content.commit(drag)
             changed()
+            showBadge()
             return
         }
         if case .creating(let start, let candidate) = gesture, hypot(start.x - point.x, start.y - point.y) < 4 {
@@ -606,7 +655,10 @@ final class CaptureOverlayWindowController: NSObject {
             dragged(to: point)
         }
         self.gesture = nil
-        if case .drawing = gesture { return }
+        if case .drawing = gesture {
+            updateAnnotationTools()
+            return
+        }
         if selection == nil || (selection?.isEmpty == true) {
             content.select(nil)
             moved(to: point, suppressSnap: false)
@@ -649,18 +701,13 @@ final class CaptureOverlayWindowController: NSObject {
         guard selection != nil else { return }
 
         if state.activeTool == .move {
-            if let box = annotationHighlight {
-                ctx.saveGState()
-                ctx.clip(to: rect)
-                let outline = box.insetBy(dx: -4, dy: -4)
-                ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.9))
-                ctx.setLineWidth(2)
-                ctx.stroke(outline)
-                ctx.setStrokeColor(blue)
-                ctx.setLineWidth(1.5)
-                ctx.setLineDash(phase: 0, lengths: [4, 3])
-                ctx.stroke(outline)
-                ctx.restoreGState()
+            if let id = hoveredAnnotationID, let item = content.document.items.first(where: { $0.id == id }) {
+                AnnotationControls(item, in: rect)?.draw(in: ctx, selected: false)
+            }
+            if let item = selectedAnnotation {
+                var side: AnnotationControls.RotationSide?
+                if case .moving(let drag) = gesture { side = drag.rotationSide }
+                AnnotationControls(item, in: rect, rotationSide: side)?.draw(in: ctx, selected: true)
             }
             return
         }
@@ -755,8 +802,12 @@ private final class CaptureCanvasView: NSView {
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { owner?.pressed(at: point(event), event: event) }
-    override func mouseDragged(with event: NSEvent) { owner?.dragged(to: point(event)) }
-    override func mouseUp(with event: NSEvent) { owner?.released(at: point(event)) }
+    override func mouseDragged(with event: NSEvent) {
+        owner?.dragged(to: point(event), snapAngle: event.modifierFlags.contains(.shift))
+    }
+    override func mouseUp(with event: NSEvent) {
+        owner?.released(at: point(event), snapAngle: event.modifierFlags.contains(.shift))
+    }
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         owner?.draw(self, in: ctx)

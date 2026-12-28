@@ -1,27 +1,6 @@
 import CoreGraphics
 import SnapLiteCore
 
-/// A live drag never edits the document. Recompute from the mouse-down point
-/// so a detour past the crop edge cannot accumulate rounding or clipping errors.
-struct AnnotationDrag {
-    private let original: AnnotationItem
-    private let anchor: CGPoint
-    private let selection: CGRect
-    private(set) var preview: AnnotationItem
-
-    init(_ item: AnnotationItem, at point: CGPoint, in selection: CGRect) {
-        original = item
-        preview = item
-        anchor = point
-        self.selection = selection
-    }
-
-    mutating func update(to point: CGPoint) {
-        let delta = CGSize(width: (point.x - anchor.x).rounded(), height: (point.y - anchor.y).rounded())
-        preview = original.translated(by: delta, within: selection)
-    }
-}
-
 /// Per-selection ownership. Auto-OCR does not touch the pasteboard or history.
 /// An explicit request transfers the active job to the result panel.
 @MainActor
@@ -55,6 +34,11 @@ final class SelectionContent {
     func annotation(at point: CGPoint) -> AnnotationItem? {
         guard let rect, rect.contains(point) else { return nil }
         return document.items.last { $0.contains(point) }
+    }
+
+    var lastEditableAnnotation: AnnotationItem? {
+        guard let rect else { return nil }
+        return document.items.last { $0.tool != .replaceCharacter && $0.visualBounds.intersects(rect) }
     }
 
     func commit(_ drag: AnnotationDrag) {

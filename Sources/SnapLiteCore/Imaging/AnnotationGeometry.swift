@@ -2,8 +2,8 @@ import CoreGraphics
 import Foundation
 
 extension AnnotationItem {
-    /// Bounds in desktop points, including the outline but excluding shadows.
-    public var visualBounds: CGRect {
+    /// The local editing box includes the outline but excludes shadows.
+    public var untransformedBounds: CGRect {
         switch tool {
         case .arrow:
             guard let arrow else { return .null }
@@ -19,9 +19,31 @@ extension AnnotationItem {
         }
     }
 
+    /// Use the same pivot for handles, hit testing, live previews and export.
+    public var drawingTransform: CGAffineTransform {
+        guard scale != 1 || rotation != 0 else { return .identity }
+        return transform(around: untransformedBounds)
+    }
+
+    private func transform(around box: CGRect) -> CGAffineTransform {
+        guard box.midX.isFinite, box.midY.isFinite else { return .identity }
+        return CGAffineTransform(translationX: box.midX, y: box.midY)
+            .rotated(by: rotation)
+            .scaledBy(x: scale, y: scale)
+            .translatedBy(x: -box.midX, y: -box.midY)
+    }
+
+    /// Axis-aligned envelope of the transformed editing box in desktop points.
+    public var visualBounds: CGRect {
+        let box = untransformedBounds
+        guard !box.isNull, scale != 1 || rotation != 0 else { return box }
+        return box.applying(transform(around: box))
+    }
+
     /// Hit-test the visible shape, allowing a few extra points around fine lines.
     public func contains(_ point: CGPoint, tolerance: CGFloat = 5) -> Bool {
-        let margin = max(0, tolerance)
+        let point = point.applying(drawingTransform.inverted())
+        let margin = max(0, tolerance) / scale
         switch tool {
         case .arrow:
             guard let arrow else { return false }
