@@ -213,6 +213,17 @@ public struct AnnotationDocument: Sendable, Equatable {
         items[items.count - 1] = item
     }
 
+    /// A drag is one edit, even when the target is below newer annotations.
+    @discardableResult
+    public mutating func replace(_ item: AnnotationItem) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == item.id }),
+              items[index] != item else { return false }
+        undoStack.append(items)
+        redoStack.removeAll()
+        items[index] = item
+        return true
+    }
+
     @discardableResult
     public mutating func undo() -> Bool {
         guard let previous = undoStack.popLast() else { return false }

@@ -64,6 +64,68 @@ struct DesktopSnapshotTests {
         #expect(screen.crop(CGRect(x: 0, y: 0, width: 10, height: 28)) == nil)
     }
 
+    @Test @MainActor func moveOverlappingAnnotationsWithoutChangingOrderOrCrop() throws {
+        let screen = DesktopSnapshot(displays: [try display(1, CGRect(x: 0, y: 0, width: 200, height: 120), scale: 2, level: 0)])
+        let content = SelectionContent(desktop: screen)
+        let crop = CGRect(x: 20, y: 32, width: 150, height: 80)
+        content.select(crop)
+        let box = AnnotationItem(tool: .rect, color: .red, lineWidth: 3,
+                                 points: [CodablePoint(x: 32, y: 46), CodablePoint(x: 64, y: 70)])
+        content.add(box)
+        content.add(AnnotationItem(tool: .step, color: .blue, lineWidth: 3, points: [CodablePoint(x: 62, y: 60)]))
+        let original = content.document.items
+        #expect(content.annotation(at: CGPoint(x: 60, y: 60))?.stepNumber == 1)
+        #expect(content.annotation(at: CGPoint(x: 140, y: 60)) == nil)
+        let start = CGPoint(x: 36, y: 50)
+        var drag = AnnotationDrag(try #require(content.annotation(at: start)), at: start, in: crop)
+        let before = try #require(content.image())
+        drag.update(to: CGPoint(x: -1000, y: 600))
+        drag.update(to: CGPoint(x: 108, y: 54))
+        #expect(content.document.items == original)
+        #expect(content.image() === before)
+        #expect(drag.preview.boundingRect == box.boundingRect.offsetBy(dx: 72, dy: 4))
+        content.commit(drag)
+        #expect(content.rect == crop)
+        #expect(content.document.items == [drag.preview, original[1]])
+        let after = try #require(content.image())
+        // Global x = 32 -> 104. The crop starts at x = 20, at Retina scale.
+        #expect(try pixel(before, 24, 50)[0] > 225)
+        #expect(try pixel(after, 24, 50)[0] < 10)
+        #expect(try pixel(after, 168, 50)[0] > 225)
+        content.undo()
+        #expect(content.document.items == original)
+        #expect(try pixel(#require(content.image()), 24, 50)[0] > 225)
+        content.redo()
+        #expect(content.document.items == [drag.preview, original[1]])
+        #expect(try pixel(#require(content.image()), 168, 50)[0] > 225)
+    }
+
+    @Test @MainActor func onlyCommittedMovementInvalidatesRecognitionAndRedo() async throws {
+        let display = try display(1, CGRect(x: 0, y: 0, width: 150, height: 80), scale: 1, level: 0)
+        let screen = DesktopSnapshot(displays: [display])
+        let content = SelectionContent(desktop: screen) { image in
+            OCRJob(image: image) { _ in OCRResult(lines: []) }
+        }
+        let start = CGPoint(x: 40, y: 35)
+        content.select(screen.bounds)
+        content.add(AnnotationItem(tool: .step, color: .red, lineWidth: 2, points: [CodablePoint(start)]))
+        let initial = try #require(content.annotation(at: start))
+        var drag = AnnotationDrag(initial, at: start, in: screen.bounds)
+        drag.update(to: CGPoint(x: 90, y: 50))
+        content.commit(drag)
+        content.undo()
+        let recognition = try #require(content.recognize())
+        drag.update(to: start)
+        content.commit(drag)
+        #expect(content.document.canRedo)
+        #expect(content.recognize() === recognition)
+        drag.update(to: CGPoint(x: 75, y: 40))
+        content.commit(drag)
+        #expect(!content.document.canRedo)
+        #expect(content.document.nextStepNumber == 2)
+        await #expect(throws: CancellationError.self) { _ = try await recognition.result() }
+    }
+
     @Test @MainActor func selectionSharesResultUntilPixelsChange() async throws {
         let screen = DesktopSnapshot(displays: [try display(1, CGRect(x: 0,y: 0,width: 100,height: 80),scale: 2,level: 0)])
         var starts = 0

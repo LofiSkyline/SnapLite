@@ -1,6 +1,27 @@
 import CoreGraphics
 import SnapLiteCore
 
+/// A live drag never edits the document. Recompute from the mouse-down point
+/// so a detour past the crop edge cannot accumulate rounding or clipping errors.
+struct AnnotationDrag {
+    private let original: AnnotationItem
+    private let anchor: CGPoint
+    private let selection: CGRect
+    private(set) var preview: AnnotationItem
+
+    init(_ item: AnnotationItem, at point: CGPoint, in selection: CGRect) {
+        original = item
+        preview = item
+        anchor = point
+        self.selection = selection
+    }
+
+    mutating func update(to point: CGPoint) {
+        let delta = CGSize(width: (point.x - anchor.x).rounded(), height: (point.y - anchor.y).rounded())
+        preview = original.translated(by: delta, within: selection)
+    }
+}
+
 /// Per-selection ownership. Auto-OCR does not touch the pasteboard or history.
 /// An explicit request transfers the active job to the result panel.
 @MainActor
@@ -31,6 +52,15 @@ final class SelectionContent {
     func undo() { if document.undo() { invalidate() } }
     func redo() { if document.redo() { invalidate() } }
 
+    func annotation(at point: CGPoint) -> AnnotationItem? {
+        guard let rect, rect.contains(point) else { return nil }
+        return document.items.last { $0.contains(point) }
+    }
+
+    func commit(_ drag: AnnotationDrag) {
+        if document.replace(drag.preview) { invalidate() }
+    }
+
     func invalidate() {
         recognition?.cancel()
         recognition = nil
@@ -38,18 +68,38 @@ final class SelectionContent {
     }
 
     func image() -> CGImage? {
-        guard let rect else { return nil }
         if let rendered { return rendered }
+        rendered = composite(document.items)
+        return rendered
+    }
+
+    /// Draw plain vectors directly on the frozen desktop without allocating a
+    /// Retina bitmap for every pointer event. Pixel edits need the full composite.
+    func drawPreview(_ drag: AnnotationDrag, in context: CGContext) {
+        guard let rect, let index = document.items.firstIndex(where: { $0.id == drag.preview.id }) else { return }
+        var items = document.items
+        items[index] = drag.preview
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: rect)
+        if !AnnotationRenderer.drawVectorPreview(items, in: context), let image = composite(items) {
+            context.translateBy(x: rect.minX, y: rect.maxY)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        }
+    }
+
+    private func composite(_ annotations: [AnnotationItem]) -> CGImage? {
+        guard let rect else { return nil }
         if raw == nil { raw = desktop.crop(rect) }
         guard let raw else { return nil }
-        guard !document.items.isEmpty else { return raw }
-        let items = document.items.map { item in
+        guard !annotations.isEmpty else { return raw }
+        let items = annotations.map { item in
             var copy = item
             copy.points = item.points.map { CodablePoint(x: $0.x - rect.minX, y: $0.y - rect.minY) }
             return copy
         }
-        rendered = AnnotationRenderer.render(baseImage: raw, annotations: items, canvasSize: rect.size)
-        return rendered
+        return AnnotationRenderer.render(baseImage: raw, annotations: items, canvasSize: rect.size)
     }
 
     @discardableResult

@@ -75,20 +75,10 @@ public enum AnnotationRenderer {
                 switch item.tool {
                 case .mosaic:
                     drawMosaic(item: item, baseImage: baseImage, scaleX: scaleX, scaleY: scaleY, in: context, ciContext: ciContext)
-                case .rect:
-                    drawRect(item: item, in: context)
-                case .ellipse:
-                    drawEllipse(item: item, in: context)
-                case .arrow:
-                    drawArrow(item: item, in: context)
-                case .pen:
-                    drawPen(item: item, in: context)
-                case .step:
-                    drawStep(item: item, in: context)
-                case .text:
-                    drawTextCallout(item: item, in: context)
                 case .replaceCharacter:
                     CharacterEditing.draw(item, base: baseImage, scaleX: scaleX, scaleY: scaleY, in: context)
+                default:
+                    drawVector(item, in: context)
                 }
             }
 
@@ -97,75 +87,47 @@ public enum AnnotationRenderer {
         }
     }
 
-    private static func drawRect(item: AnnotationItem, in ctx: CGContext) {
-        let rect = item.boundingRect
-        guard rect.width > 1, rect.height > 1 else { return }
-        let radius = min(8.0, min(rect.width, rect.height) * 0.25)
-        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        ctx.saveGState()
-        ctx.addPath(path)
-        ctx.setFillColor(item.color.withAlpha(0.08).cgColor)
-        ctx.fillPath()
-        ctx.addPath(path)
-        ctx.setStrokeColor(item.color.cgColor)
-        ctx.setLineWidth(item.lineWidth)
-        ctx.strokePath()
-        ctx.restoreGState()
+    /// The caller clips to the selection and supplies a top-left coordinate system.
+    /// Pixel-based effects require a complete composite in the original z-order.
+    public static func drawVectorPreview(_ items: [AnnotationItem], in context: CGContext) -> Bool {
+        guard !items.contains(where: { $0.tool == .mosaic || $0.tool == .replaceCharacter }) else { return false }
+        for item in items { drawVector(item, in: context) }
+        return true
     }
 
-    private static func drawEllipse(item: AnnotationItem, in ctx: CGContext) {
-        let rect = item.boundingRect
-        guard rect.width > 1, rect.height > 1 else { return }
+    private static func drawVector(_ item: AnnotationItem, in context: CGContext) {
+        switch item.tool {
+        case .rect, .ellipse: drawShape(item: item, in: context)
+        case .arrow: drawArrow(item: item, in: context)
+        case .pen: drawPen(item: item, in: context)
+        case .step: drawStep(item: item, in: context)
+        case .text: drawTextCallout(item: item, in: context)
+        case .mosaic, .replaceCharacter: break
+        }
+    }
+
+    private static func drawShape(item: AnnotationItem, in ctx: CGContext) {
+        guard let path = item.shape else { return }
         ctx.saveGState()
-        ctx.setFillColor(item.color.withAlpha(0.06).cgColor)
-        ctx.fillEllipse(in: rect)
+        ctx.addPath(path)
+        ctx.setFillColor(item.color.withAlpha(item.tool == .rect ? 0.08 : 0.06).cgColor)
         ctx.setStrokeColor(item.color.cgColor)
-        ctx.setLineWidth(item.lineWidth)
-        ctx.strokeEllipse(in: rect)
+        ctx.setLineWidth(item.outlineWidth)
+        ctx.drawPath(using: .fillStroke)
         ctx.restoreGState()
     }
 
     private static func drawArrow(item: AnnotationItem, in ctx: CGContext) {
-        guard let start = item.points.first?.cgPoint,
-              let end = item.points.last?.cgPoint,
-              hypot(end.x - start.x, end.y - start.y) > 4 else {
-            return
-        }
-        let angle = atan2(end.y - start.y, end.x - start.x)
-        let headLength = max(12.0, item.lineWidth * 4.2)
-        let headAngle: CGFloat = .pi / 6.2
-
+        guard let arrow = item.arrow else { return }
         ctx.saveGState()
         ctx.setStrokeColor(item.color.cgColor)
         ctx.setFillColor(item.color.cgColor)
         ctx.setLineWidth(item.lineWidth)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-
-        // Subtle shaft stopping slightly before tip
-        let shaftEnd = CGPoint(
-            x: end.x - cos(angle) * headLength * 0.55,
-            y: end.y - sin(angle) * headLength * 0.55
-        )
-        ctx.beginPath()
-        ctx.move(to: start)
-        ctx.addLine(to: shaftEnd)
+        ctx.addPath(arrow.shaft)
         ctx.strokePath()
-
-        // Crisp filled arrowhead
-        let left = CGPoint(
-            x: end.x - headLength * cos(angle - headAngle),
-            y: end.y - headLength * sin(angle - headAngle)
-        )
-        let right = CGPoint(
-            x: end.x - headLength * cos(angle + headAngle),
-            y: end.y - headLength * sin(angle + headAngle)
-        )
-        ctx.beginPath()
-        ctx.move(to: end)
-        ctx.addLine(to: left)
-        ctx.addLine(to: right)
-        ctx.closePath()
+        ctx.addPath(arrow.head)
         ctx.fillPath()
         ctx.restoreGState()
     }
@@ -187,15 +149,8 @@ public enum AnnotationRenderer {
     }
 
     private static func drawStep(item: AnnotationItem, in ctx: CGContext) {
-        guard let pt = item.points.first?.cgPoint else { return }
+        guard let circleRect = item.shape?.boundingBoxOfPath else { return }
         let number = item.stepNumber ?? 1
-        let diameter: CGFloat = 26
-        let circleRect = CGRect(
-            x: pt.x - diameter / 2,
-            y: pt.y - diameter / 2,
-            width: diameter,
-            height: diameter
-        )
 
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 6, color: CGColor(gray: 0, alpha: 0.45))
@@ -205,17 +160,24 @@ public enum AnnotationRenderer {
 
         ctx.saveGState()
         ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.9))
-        ctx.setLineWidth(1.5)
+        ctx.setLineWidth(item.outlineWidth)
         ctx.strokeEllipse(in: circleRect)
         ctx.restoreGState()
 
         drawFlippedText("\(number)", centeredIn: circleRect, fontSize: 13.5, bold: true, color: RGBAColor.white.cgColor, in: ctx)
     }
 
-    private static func drawTextCallout(item: AnnotationItem, in ctx: CGContext) {
+    struct CalloutLayout {
+        let path: CGPath
+        let baseline: CGPoint
+        let lineHeight: CGFloat
+        let lines: [CTLine]
+    }
+
+    static func calloutLayout(_ item: AnnotationItem) -> CalloutLayout? {
         guard let pt = item.points.first?.cgPoint,
               let text = item.text,
-              !text.isEmpty else { return }
+              !text.isEmpty else { return nil }
 
         textRenderLock.lock()
         defer { textRenderLock.unlock() }
@@ -238,26 +200,35 @@ public enum AnnotationRenderer {
             width: max(width + padX * 2, 32),
             height: max(lineHeight * CGFloat(lines.count) + padY * 2, 26)
         )
-        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
+        return CalloutLayout(
+            path: CGPath(roundedRect: pillRect, cornerWidth: 8, cornerHeight: 8, transform: nil),
+            baseline: CGPoint(x: pt.x + padX, y: pt.y + padY + CTFontGetAscent(font)),
+            lineHeight: lineHeight, lines: lines
+        )
+    }
 
+    private static func drawTextCallout(item: AnnotationItem, in ctx: CGContext) {
+        textRenderLock.lock()
+        defer { textRenderLock.unlock() }
+        guard let layout = calloutLayout(item) else { return }
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 10, color: CGColor(gray: 0, alpha: 0.4))
-        ctx.addPath(pillPath)
+        ctx.addPath(layout.path)
         ctx.setFillColor(CGColor(red: 0.09, green: 0.11, blue: 0.15, alpha: 0.9))
         ctx.fillPath()
-        ctx.addPath(pillPath)
+        ctx.addPath(layout.path)
         ctx.setStrokeColor(item.color.withAlpha(0.75).cgColor)
-        ctx.setLineWidth(1.5)
+        ctx.setLineWidth(item.outlineWidth)
         ctx.strokePath()
         ctx.restoreGState()
 
         ctx.saveGState()
         // Flip locally so CoreText renders right-side-up inside flipped context
-        ctx.translateBy(x: pillRect.minX + padX, y: pillRect.minY + padY + CTFontGetAscent(font))
+        ctx.translateBy(x: layout.baseline.x, y: layout.baseline.y)
         ctx.scaleBy(x: 1, y: -1)
         ctx.textMatrix = .identity
-        for (index, line) in lines.enumerated() {
-            ctx.textPosition = CGPoint(x: 0, y: -CGFloat(index) * lineHeight)
+        for (index, line) in layout.lines.enumerated() {
+            ctx.textPosition = CGPoint(x: 0, y: -CGFloat(index) * layout.lineHeight)
             CTLineDraw(line, ctx)
         }
         ctx.restoreGState()
@@ -271,8 +242,8 @@ public enum AnnotationRenderer {
         in ctx: CGContext,
         ciContext: CIContext
     ) {
-        let ptRect = item.boundingRect
-        guard ptRect.width > 2, ptRect.height > 2 else { return }
+        guard let clipPath = item.shape else { return }
+        let ptRect = clipPath.boundingBoxOfPath
 
         let pixelRect = CGRect(
             x: ptRect.minX * scaleX,
@@ -295,7 +266,6 @@ public enum AnnotationRenderer {
         }
 
         ctx.saveGState()
-        let clipPath = CGPath(roundedRect: ptRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
         ctx.addPath(clipPath)
         ctx.clip()
         // Flip back locally so CGContext.draw renders crop upright

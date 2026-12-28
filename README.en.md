@@ -7,6 +7,8 @@
 
 Press `⌘⇧1` and drag to select a region. Press Return to copy it or `⌘P` to pin it above other windows for reference.
 
+Click the hand tool or press `H` to move an existing annotation. Drag it into place, or press Escape during the drag to cancel. Press Space to adjust the capture region again.
+
 Press `⌘⇧P` to pin an image from the clipboard. Scroll to zoom, hold Control and scroll to adjust opacity, or double-click to close.
 
 ## Build and run

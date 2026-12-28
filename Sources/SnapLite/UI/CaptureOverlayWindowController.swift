@@ -25,6 +25,7 @@ final class CaptureOverlayWindowController: NSObject {
     private var hoverRect: CGRect? { snapChoices.indices.contains(snapIndex) ? snapChoices[snapIndex] : nil }
     private var glyphs: [GlyphTarget] = []
     private var hoveredGlyph: GlyphTarget?
+    private var annotationHighlight: CGRect?
     private var glyphTask: Task<Void, Never>?
     private var selection: CGRect? { content.rect }
     private var gesture: Gesture?
@@ -32,6 +33,7 @@ final class CaptureOverlayWindowController: NSObject {
         case creating(CGPoint, CGRect?)
         case adjusting(SelectionHandle, CGRect, CGPoint)
         case drawing
+        case moving(AnnotationDrag)
     }
     private struct GlyphTarget: Sendable {
         let rect: CGRect
@@ -91,6 +93,7 @@ final class CaptureOverlayWindowController: NSObject {
 
     func close() {
         NotificationCenter.default.removeObserver(self)
+        NSCursor.arrow.set()
         dismissEditor()
         clearGlyphs()
         content.select(nil)
@@ -222,7 +225,7 @@ final class CaptureOverlayWindowController: NSObject {
             positionToolbar()
             // Speculate only after mouse-up. Never write out an automatic result.
             content.recognize()
-            if state.activeTool == .replaceCharacter { locateGlyphs() }
+            if state.activeTool == .annotate(.replaceCharacter) { locateGlyphs() }
         case .ocr: performVisionOCR()
         case .scrollCapture: startLiveCapture(scroll: true)
         case .recordRegion: startLiveCapture(scroll: false)
@@ -230,11 +233,13 @@ final class CaptureOverlayWindowController: NSObject {
         }
     }
 
-    private func setTool(_ tool: AnnotationTool?) {
+    private func setTool(_ tool: OverlayTool?) {
         guard commitEditor() else { return }
         state.activeTool = tool == state.activeTool ? nil : tool
+        annotationHighlight = nil
         clearGlyphs()
-        if state.activeTool == .replaceCharacter { locateGlyphs() }
+        if state.activeTool == .annotate(.replaceCharacter) { locateGlyphs() }
+        moved(to: desktop.point(fromScreen: NSEvent.mouseLocation), suppressSnap: false)
         showBadge()
         positionToolbar()
         Task { @MainActor [weak self] in self?.positionToolbar() }
@@ -257,7 +262,8 @@ final class CaptureOverlayWindowController: NSObject {
         state.canUndo = content.document.canUndo
         state.canRedo = content.document.canRedo
         clearGlyphs()
-        if state.activeTool == .replaceCharacter { locateGlyphs() }
+        if state.activeTool == .annotate(.replaceCharacter) { locateGlyphs() }
+        if state.activeTool == .move { moved(to: currentPoint, suppressSnap: false) }
         if state.activeTool == nil { positionToolbar() }
         redraw()
     }
@@ -384,7 +390,16 @@ final class CaptureOverlayWindowController: NSObject {
     // MARK: Hit testing and gestures
 
     fileprivate func keyDown(_ event: NSEvent) {
-        if event.keyCode == 53 { cancel(); return }
+        if event.keyCode == 53 {
+            if case .moving = gesture {
+                gesture = nil
+                moved(to: currentPoint, suppressSnap: false)
+                redraw()
+            } else if !event.isARepeat {
+                cancel()
+            }
+            return
+        }
         guard gesture == nil else { return }
         let key = event.charactersIgnoringModifiers?.lowercased()
         if event.keyCode == 48, selection == nil, !snapChoices.isEmpty {
@@ -412,12 +427,13 @@ final class CaptureOverlayWindowController: NSObject {
             }
         } else if initialMode == .standard {
             switch key {
-            case "r": setTool(.rect)
-            case "a": setTool(.arrow)
-            case "p": setTool(.pen)
-            case "t": setTool(.text)
-            case "e": setTool(.replaceCharacter)
-            case "m": setTool(.mosaic)
+            case "h" where !event.isARepeat: setTool(.move)
+            case "r": setTool(.annotate(.rect))
+            case "a": setTool(.annotate(.arrow))
+            case "p": setTool(.annotate(.pen))
+            case "t": setTool(.annotate(.text))
+            case "e": setTool(.annotate(.replaceCharacter))
+            case "m": setTool(.annotate(.mosaic))
             case " ": setTool(nil)
             default: break
             }
@@ -434,6 +450,15 @@ final class CaptureOverlayWindowController: NSObject {
         guard gesture == nil, let canvas = canvas(at: pt) else { return }
         currentPoint = pt
         if let rect = selection {
+            if state.activeTool == .move {
+                let box = content.annotation(at: pt)?.visualBounds
+                if annotationHighlight != box {
+                    annotationHighlight = box
+                    redraw()
+                }
+                (box == nil ? NSCursor.arrow : NSCursor.openHand).set()
+                return
+            }
             let next = glyph(at: pt)
             if hoveredGlyph?.rect != next?.rect {
                 hoveredGlyph = next
@@ -444,7 +469,7 @@ final class CaptureOverlayWindowController: NSObject {
             case .left, .right: NSCursor.resizeLeftRight.set()
             case .top, .bottom: NSCursor.resizeUpDown.set()
             case .move where state.activeTool == nil: NSCursor.openHand.set()
-            case .move where state.activeTool == .text || state.activeTool == .replaceCharacter: NSCursor.iBeam.set()
+            case .move where state.activeTool == .annotate(.text) || state.activeTool == .annotate(.replaceCharacter): NSCursor.iBeam.set()
             default: NSCursor.crosshair.set()
             }
             return
@@ -472,8 +497,20 @@ final class CaptureOverlayWindowController: NSObject {
         guard commitEditor() else { return }
         currentPoint = point
         if let canvas = canvas(at: point) { focus(canvas) }
+        // A missed grab must never move, resize or discard the screenshot.
+        if state.activeTool == .move, let selection {
+            guard let item = content.annotation(at: point) else {
+                moved(to: point, suppressSnap: false)
+                return
+            }
+            gesture = .moving(AnnotationDrag(item, at: point, in: selection))
+            annotationHighlight = item.visualBounds
+            NSCursor.closedHand.set()
+            redraw()
+            return
+        }
         if let sel = selection, let handle = SelectionHandle.hitTest(point, in: sel, tolerance: 5) {
-            if state.activeTool == .replaceCharacter, let target, sel.contains(point) {
+            if state.activeTool == .annotate(.replaceCharacter), let target, sel.contains(point) {
                 let handleX = [sel.minX, sel.midX, sel.maxX].contains { abs($0 - point.x) <= 4 }
                 let handleY = [sel.minY, sel.midY, sel.maxY].contains { abs($0 - point.y) <= 4 }
                 if handle == .move || !handleX || !handleY {
@@ -488,7 +525,7 @@ final class CaptureOverlayWindowController: NSObject {
                 toolbar?.removeFromSuperview()
                 return
             }
-            guard let tool = state.activeTool else { return }
+            guard case .annotate(let tool) = state.activeTool else { return }
             switch tool {
             case .replaceCharacter:
                 showBadge(glyphTask != nil && glyphs.isEmpty ? state.characterHint : "请点击高亮的文字")
@@ -534,6 +571,12 @@ final class CaptureOverlayWindowController: NSObject {
             let delta = CGSize(width: (point.x - origin.x).rounded(), height: (point.y - origin.y).rounded())
             clearGlyphs()
             content.select(handle.adjusting(initial, delta: delta, within: desktop.bounds, minimum: 10))
+        case .moving(var drag):
+            drag.update(to: point)
+            self.gesture = .moving(drag)
+            annotationHighlight = drag.preview.visualBounds
+            redraw()
+            return
         case .drawing:
             guard let sel = selection, var item = content.document.items.last else { return }
             let next = CGPoint(x: max(sel.minX, min(pt.x, sel.maxX)), y: max(sel.minY, min(pt.y, sel.maxY)))
@@ -549,6 +592,14 @@ final class CaptureOverlayWindowController: NSObject {
 
     fileprivate func released(at point: CGPoint) {
         guard let gesture else { return }
+        if case .moving(var drag) = gesture {
+            drag.update(to: point)
+            self.gesture = nil
+            currentPoint = point
+            content.commit(drag)
+            changed()
+            return
+        }
         if case .creating(let start, let candidate) = gesture, hypot(start.x - point.x, start.y - point.y) < 4 {
             content.select(candidate)
         } else {
@@ -583,10 +634,13 @@ final class CaptureOverlayWindowController: NSObject {
         ctx.drawPath(using: .eoFill)
         guard let rect = area, !rect.isEmpty, rect.intersects(bounds.insetBy(dx: -6, dy: -6)) else { return }
 
-        let movingSelection: Bool
-        if case .adjusting = gesture { movingSelection = true } else { movingSelection = false }
-        if !movingSelection, selection != nil, !content.document.items.isEmpty, let annotated = content.image() {
-            drawImage(annotated, in: rect)
+        switch gesture {
+        case .adjusting: break
+        case .moving(let drag): content.drawPreview(drag, in: ctx)
+        default:
+            if selection != nil, !content.document.items.isEmpty, let annotated = content.image() {
+                drawImage(annotated, in: rect)
+            }
         }
         let blue = CGColor(red: 0.04, green: 0.52, blue: 1, alpha: 1)
         ctx.setStrokeColor(blue)
@@ -594,7 +648,23 @@ final class CaptureOverlayWindowController: NSObject {
         ctx.stroke(rect.insetBy(dx: 0.75, dy: 0.75))
         guard selection != nil else { return }
 
-        if state.activeTool == .replaceCharacter {
+        if state.activeTool == .move {
+            if let box = annotationHighlight {
+                ctx.saveGState()
+                ctx.clip(to: rect)
+                let outline = box.insetBy(dx: -4, dy: -4)
+                ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.9))
+                ctx.setLineWidth(2)
+                ctx.stroke(outline)
+                ctx.setStrokeColor(blue)
+                ctx.setLineWidth(1.5)
+                ctx.setLineDash(phase: 0, lengths: [4, 3])
+                ctx.stroke(outline)
+                ctx.restoreGState()
+            }
+            return
+        }
+        if state.activeTool == .annotate(.replaceCharacter) {
             if let hoveredGlyph {
                 ctx.setFillColor(CGColor(red: 0.04, green: 0.52, blue: 1, alpha: 0.22))
                 ctx.fill(hoveredGlyph.rect)

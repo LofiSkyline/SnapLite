@@ -1,9 +1,14 @@
 import SwiftUI
 import SnapLiteCore
 
+enum OverlayTool: Equatable {
+    case move
+    case annotate(AnnotationTool)
+}
+
 @MainActor
 final class OverlayToolbarState: ObservableObject {
-    @Published var activeTool: AnnotationTool?
+    @Published var activeTool: OverlayTool?
     @Published var color: RGBAColor = .red
     @Published var lineWidth: Double = 3
     @Published var canUndo = false
@@ -13,7 +18,7 @@ final class OverlayToolbarState: ObservableObject {
 
 struct OverlayToolbarView: View {
     @ObservedObject var state: OverlayToolbarState
-    let onTool: (AnnotationTool) -> Void
+    let onTool: (OverlayTool) -> Void
     let onUndo: () -> Void
     let onRedo: () -> Void
     let onOCR: () -> Void
@@ -28,8 +33,16 @@ struct OverlayToolbarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 3) {
+                Button { onTool(.move) } label: {
+                    Image(systemName: "hand.raised")
+                        .frame(width: 29, height: 29)
+                        .background(state.activeTool == .move ? Color.blue : Color.clear, in: .rect(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("移动批注")
+                .help("移动批注 (H)")
                 ForEach(AnnotationTool.allCases) { tool in
-                    Button { onTool(tool) } label: {
+                    Button { onTool(.annotate(tool)) } label: {
                         Group {
                             if tool == .replaceCharacter {
                                 Text("改字").font(.system(size: 12, weight: .medium))
@@ -38,7 +51,7 @@ struct OverlayToolbarView: View {
                             }
                         }
                         .frame(width: tool == .replaceCharacter ? 41 : 29, height: 29)
-                        .background(state.activeTool == tool ? Color.blue : Color.clear, in: .rect(cornerRadius: 6))
+                        .background(state.activeTool == .annotate(tool) ? Color.blue : Color.clear, in: .rect(cornerRadius: 6))
                         .contentShape(Rectangle())
                     }
                     .accessibilityLabel(tool.displayName)
@@ -66,7 +79,11 @@ struct OverlayToolbarView: View {
 
             if state.activeTool != nil || state.canUndo || state.canRedo {
                 HStack(spacing: 9) {
-                    if state.activeTool == .replaceCharacter {
+                    if state.activeTool == .move {
+                        Text("拖动批注 · Esc 取消拖动 · 空格调整选区")
+                            .font(.system(size: 12))
+                        separator
+                    } else if state.activeTool == .annotate(.replaceCharacter) {
                         Text(state.characterHint)
                             .font(.system(size: 12))
                             .frame(width: 254, alignment: .leading)
