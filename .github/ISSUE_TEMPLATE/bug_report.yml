@@ -1,0 +1,30 @@
+name: 问题反馈
+description: 报告异常行为，并说明如何复现
+body:
+  - type: markdown
+    attributes:
+      value: 请使用虚构内容或合成图片。请勿上传真实桌面截图、剪贴板内容、未脱敏日志、令牌或密钥。
+  - type: input
+    id: environment
+    attributes:
+      label: 使用环境
+      description: 请写明 SnapLite 版本或提交号、macOS 版本和芯片型号。
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从启动应用开始，说明使用了哪个菜单或快捷键，以及问题是否每次都出现。
+      placeholder: |
+        1. 在两块显示器之间拖动框选
+        2. 按回车复制选区
+        3. 粘贴到空白文档
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 实际结果和预期结果
+      description: 如果有提示信息，可粘贴脱敏后的原文。
+  - type: textarea
+    id: context
+    attributes:
+      label: 相关细节
+      description: 多屏问题可补充屏幕排列和缩放比例。OCR 延迟可补充首次和连续识别耗时。快捷键问题可说明是否有其他应用响应。

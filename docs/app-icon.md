@@ -1,0 +1,11 @@
+# SnapLite 应用图标
+
+<p><img src="../Resources/SnapLite.icon/Assets/SnapLite.png" width="160" alt="石墨黑底、三段白色取景框和一颗黄色闪光"></p>
+
+图标原稿由内置 image_gen 生成，保留透明背景。重新运行 `scripts/bundle_app.sh release` 会从 [PNG 原稿](../Resources/SnapLite.icon/Assets/SnapLite.png) 生成原生图标资源 `Assets.car` 和兼容图标 `SnapLite.icns`。旧版 Xcode 用十个标准尺寸直接打包 `SnapLite.icns`。菜单栏使用 [18 点单色模板](../Sources/SnapLite/UI/SnapLiteIcon.swift)，由系统根据背景着色。
+
+## 生成提示词
+
+```text
+Use case: logo-brand. Asset type: finished original macOS application icon for SnapLite, a lightweight screenshot app. Produce a single 1024x1024 square PNG with genuinely transparent exterior. One precisely centered macOS continuous corner rounded-square squircle tile, 82% of canvas width and height with equal transparent padding on four sides. Perfect straight-on orthographic view. The surface is nearly black, a tactile matte graphite keycap, with an incredibly subtle charcoal-to-ink vertical light falloff and a precise fine softer graphite highlight just at its outer lip. Very discreet short soft contact shadow. On this dark tile is a bold, optically centered minimalist capture glyph. Exactly THREE thick porcelain-white right-angle crop marks at top-left, bottom-left and bottom-right, defining a single implied square viewfinder with a spacious EMPTY center. Each mark is an equal L shape with softly curved elbow and round capped ends, identical strokes, generous openings along the sides. Each L arm length is roughly 31% of the imaginary frame side. The missing TOP RIGHT corner is replaced by ONE small warm golden-yellow four-point glint, an elegant concave diamond sparkle with tapered points and slightly longer vertical tips. The glint belongs on the SAME grid as the other three corners. The glint is the only color. No rays, no halo. The white elements are crisp satin enamel with an extremely slight elevation. Glyph overall occupies ~62% of tile side, perfectly balanced, clear at small sizes. A restrained, exacting industrial design, contemporary and quiet, black and white with just one pop of yellow. Absolutely no text, letters, camera, lens, extra dots, layers, another corner, interior design elements, second star, background, mockup, stand, noise, glass, dramatic shadows, bright reflections, perspective, or tilt. Outside the single dark tile and its subtle contact shadow alpha must be transparent.
+```

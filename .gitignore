@@ -1,0 +1,36 @@
+# Swift Package Manager & Xcode
+.build/
+.swiftpm/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+
+# Packaged App Output
+dist/
+
+# macOS Metadata
+.DS_Store
+._*
+
+# Local tooling, environment and signing material
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.pfx
+*.cer
+*.pem
+*.key
+*.keychain*
+*.mobileprovision
+*.provisionprofile
+*.dSYM/
+*.xcarchive/
+*.xcresult/
+*.log
+.build-cache/
+.vscode/
+.idea/
+.codex/
+.agents/

@@ -1,0 +1,13 @@
+{
+  "fill": {"solid": "extended-srgb:0.064,0.065,0.075,1.00000"},
+  "groups": [
+      {
+          "layers": [
+              {"image-name": "SnapLite.png", "name": "Capture", "position": {"scale": 1.065, "translation-in-points": [0,0]}}
+          ],
+          "glass": false,
+          "name":"Capture"
+      }
+  ],
+  "supported-platforms": {"squares":["macOS"]}
+}

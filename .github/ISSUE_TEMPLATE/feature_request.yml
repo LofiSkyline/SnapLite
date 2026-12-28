@@ -1,0 +1,16 @@
+name: 功能建议
+description: 描述希望改进的使用场景
+body:
+  - type: markdown
+    attributes:
+      value: 演示操作时请使用模拟数据。请勿附上真实桌面截图、剪贴板内容、令牌或密钥。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 想完成的任务
+      description: 你现在如何操作？哪一步最不方便？
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的操作和结果
+      description: 希望如何触发这个功能？怎样才算完成了任务？
