@@ -2,15 +2,15 @@
   <img src="Resources/SnapLite.icon/Assets/SnapLite.png" alt="SnapLite" width="104">
 </p>
 <h1 align="center">SnapLite</h1>
-<p align="center">macOS 菜单栏截图工具，支持双向长截图、本地文字识别和原图改字。</p>
+<p align="center">一款轻量、快捷的 macOS 截屏与贴图工具。</p>
 <p align="center">
   macOS 15+ · Swift 6 · <a href="LICENSE">MIT</a><br>
   <a href="README.en.md">English</a> · <a href="docs/usage.md">使用指南</a> · <a href="docs/privacy.md">隐私说明</a> · <a href="CHANGELOG.md">更新记录</a>
 </p>
 
-按 `⌘⇧1` 框选一段内容，按回车复制，或按 `⌘O` 提取文字。SnapLite 使用 Apple Vision 在 Mac 上识字，无需账号、云端服务或额外下载 OCR 模型。
+按 `⌘⇧1` 框选屏幕，按回车复制，或按 `⌘P` 直接置顶。切换窗口时，贴图会留在屏幕上，方便对照。
 
-![用一张虚构的摄影活动通知演示 SnapLite，左侧显示原图及文字框，右侧为可编辑的识别结果](docs/images/ocr.png)
+剪贴板里已有图片时，按 `⌘⇧P` 即可贴图。滚轮缩放，按住 `⌃` 滚动调整透明度，双击关闭。
 
 ## 快速开始
 
@@ -28,11 +28,11 @@ open dist/SnapLite.app
 | 操作 | 快捷键 | 用法 |
 | --- | --- | --- |
 | 区域截图 | `⌘⇧1` | 拖动框选或按 Tab 切换吸附区域，可跨显示器选择 |
+| 剪贴板贴图 | `⌘⇧P` | 将剪贴板中的图片置顶 |
 | 截取所有屏幕 | `⌘⇧2` | 按显示器位置合成整张图片并复制 |
 | 文字识别 | `⌘⇧O` | 对照原图修改文字、合并断行、去中文空格 |
 | 连续长截图 | `⌘⇧S` | 在选区内上下滚动，回看时保留已截范围 |
 | 框选录屏 | `⌘⇧R` | 保存 GIF 或无声 MP4，可暂停和继续 |
-| 悬浮贴图 | `⌘⇧P` | 置顶剪贴板中的图片，滚轮缩放，⌃ 滚轮调整透明度 |
 
 在菜单栏面板的「快捷键设置」中可以修改或停用每个组合。框选后还可以画箭头、标序号、打马赛克、输入多行文字、按 `E` 修改单字，或通过美化编辑器调整留白、圆角和背景。
 
@@ -58,4 +58,4 @@ open dist/SnapLite.app
 
 ## 许可与致谢
 
-采用 [MIT 许可证](LICENSE)。智能吸附、单字修改和 OCR 对照界面的设计参考了 [Evan](https://github.com/LofiSkyline/evan-ocr)。相关声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+采用 [MIT 许可证](LICENSE)。感谢 [Evan](https://github.com/duyuanfu/evan-ocr) 项目。参考版本及原许可声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
