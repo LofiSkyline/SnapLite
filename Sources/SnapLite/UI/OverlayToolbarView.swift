@@ -42,7 +42,7 @@ struct OverlayToolbarView: View {
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("编辑批注")
-                    .help("移动、缩放或旋转批注 (H)")
+                    .help("编辑批注 (H) · 选中后按 ⌫ 删除")
                 }
                 ForEach(AnnotationTool.allCases) { tool in
                     Button { onTool(.annotate(tool)) } label: {
@@ -83,7 +83,7 @@ struct OverlayToolbarView: View {
             if state.activeTool != nil || state.canUndo || state.canRedo {
                 HStack(spacing: 9) {
                     if state.activeTool == .move {
-                        Text("拖动批注移动 · 拖角点缩放 · 拖圆柄旋转")
+                        Text("拖动批注 · 角点缩放 · 圆柄旋转 · ⌫ 删除")
                             .font(.system(size: 12))
                         separator
                     } else if state.activeTool == .annotate(.replaceCharacter) {

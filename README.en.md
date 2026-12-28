@@ -7,7 +7,7 @@
 
 Press `⌘⇧1` and drag to select a region. Press Return to copy it or `⌘P` to pin it above other windows for reference.
 
-The hand tool appears after you draw an annotation. Click it or press `H` to select the latest annotation. Drag the annotation to move it, a corner to resize it proportionally, or the blue handle to rotate it. Hold Shift to snap to 15° increments. Press Escape during a drag to cancel or Space to adjust the capture region again.
+The hand tool appears after you draw an annotation. Click it or press `H` to select the latest annotation. Drag the annotation to move it, a corner to resize it proportionally, or the blue handle to rotate it. Hold Shift to snap to 15° increments. Press Backspace to delete the selected annotation, Escape during a drag to cancel, or Space to adjust the capture region again.
 
 Press `⌘⇧P` to pin an image from the clipboard. Scroll to zoom, hold Control and scroll to adjust opacity, or double-click to close.
 

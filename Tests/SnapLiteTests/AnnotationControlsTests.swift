@@ -113,4 +113,29 @@ struct AnnotationControlsTests {
         content.select(CGRect(x: 250, y: 200, width: 120, height: 120))
         #expect(content.lastEditableAnnotation == nil)
     }
+
+    @Test @MainActor func deletionRestoresTheExactItemAndLayerWithoutRenumbering() throws {
+        let content = SelectionContent(desktop: DesktopSnapshot(displays: []))
+        content.select(selection)
+        let badge = AnnotationItem(tool: .step, color: .blue, lineWidth: 3,
+                                   points: [CodablePoint(x: 155, y: 170)], scale: 1.6, rotation: .pi / 3)
+        content.add(box)
+        content.add(badge)
+        content.add(AnnotationItem(tool: .step, color: .red, lineWidth: 2,
+                                   points: [CodablePoint(x: 155, y: 170)]))
+        let original = content.document.items
+        content.removeAnnotation(id: badge.id)
+        #expect(content.document.items == [box, original[2]])
+        #expect(content.lastEditableAnnotation?.stepNumber == 2)
+        #expect(content.rect == selection)
+        content.undo()
+        #expect(content.document.items == original)
+        content.removeAnnotation(id: UUID())
+        #expect(content.document.canRedo)
+        content.redo()
+        #expect(content.document.items == [box, original[2]])
+        content.undo()
+        content.removeAnnotation(id: box.id)
+        #expect(!content.document.canRedo)
+    }
 }

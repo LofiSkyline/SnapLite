@@ -126,6 +126,29 @@ struct DesktopSnapshotTests {
         await #expect(throws: CancellationError.self) { _ = try await recognition.result() }
     }
 
+    @Test @MainActor func deletingTheLastAnnotationRestoresPixelsAndRefreshesOCR() async throws {
+        let screen = DesktopSnapshot(displays: [try display(1, CGRect(x: 0, y: 0, width: 100, height: 80), scale: 2, level: 0)])
+        let content = SelectionContent(desktop: screen) { image in
+            OCRJob(image: image) { _ in OCRResult(lines: []) }
+        }
+        content.select(screen.bounds)
+        let raw = try #require(content.image())
+        let item = AnnotationItem(tool: .rect, color: .red, lineWidth: 4,
+                                  points: [CodablePoint(x: 20, y: 30), CodablePoint(x: 60, y: 50)])
+        content.add(item)
+        let job = try #require(content.recognize())
+        #expect(try pixel(job.image, 40, 80)[0] > 225)
+        content.removeAnnotation(id: item.id)
+        #expect(content.lastEditableAnnotation == nil)
+        #expect(content.image() === raw)
+        await #expect(throws: CancellationError.self) { _ = try await job.result() }
+        content.undo()
+        #expect(content.lastEditableAnnotation == item)
+        #expect(try pixel(#require(content.image()), 40, 80)[0] > 225)
+        content.redo()
+        #expect(content.image() === raw)
+    }
+
     @Test @MainActor func selectionSharesResultUntilPixelsChange() async throws {
         let screen = DesktopSnapshot(displays: [try display(1, CGRect(x: 0,y: 0,width: 100,height: 80),scale: 2,level: 0)])
         var starts = 0

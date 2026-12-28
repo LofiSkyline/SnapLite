@@ -282,7 +282,8 @@ final class CaptureOverlayWindowController: NSObject {
         let latest = content.lastEditableAnnotation
         if state.activeTool == .move {
             if latest == nil { state.activeTool = nil }
-            if selectedAnnotation == nil { selectedAnnotationID = latest?.id }
+            // Removing a selection must not arm another annotation for deletion.
+            if selectedAnnotation == nil { selectedAnnotationID = nil }
             hoveredAnnotationID = nil
         }
         let showHand = latest != nil
@@ -428,6 +429,14 @@ final class CaptureOverlayWindowController: NSObject {
             return
         }
         guard gesture == nil else { return }
+        if event.keyCode == 51 || event.keyCode == 117 { // Backspace / forward Delete
+            guard !event.isARepeat, editor == nil, state.activeTool == .move,
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                  let item = selectedAnnotation else { return }
+            content.removeAnnotation(id: item.id)
+            changed()
+            return
+        }
         let key = event.charactersIgnoringModifiers?.lowercased()
         if event.keyCode == 48, selection == nil, !snapChoices.isEmpty {
             let count = snapChoices.count

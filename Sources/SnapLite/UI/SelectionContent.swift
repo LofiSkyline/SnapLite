@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import SnapLiteCore
 
 /// Per-selection ownership. Auto-OCR does not touch the pasteboard or history.
@@ -43,6 +44,10 @@ final class SelectionContent {
 
     func commit(_ drag: AnnotationDrag) {
         if document.replace(drag.preview) { invalidate() }
+    }
+
+    func removeAnnotation(id: UUID) {
+        if document.remove(id: id) { invalidate() }
     }
 
     func invalidate() {

@@ -260,6 +260,15 @@ public struct AnnotationDocument: Sendable, Equatable {
     }
 
     @discardableResult
+    public mutating func remove(id: UUID) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
+        undoStack.append(items)
+        redoStack.removeAll()
+        items.remove(at: index)
+        return true
+    }
+
+    @discardableResult
     public mutating func undo() -> Bool {
         guard let previous = undoStack.popLast() else { return false }
         redoStack.append(items)
