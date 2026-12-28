@@ -283,7 +283,7 @@ struct OCRResultView: View {
                 }
                 .foregroundStyle(.secondary)
             } else {
-                TextEditor(text: Binding(get: { state.text }, set: state.edit))
+                TextEditor(text: Binding(get: { state.text }, set: { state.edit($0) }))
                     .font(.system(size: 14))
                     .lineSpacing(4)
                     .scrollContentBackground(.hidden)
