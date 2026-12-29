@@ -73,6 +73,22 @@ struct AnnotationControls {
         return nil
     }
 
+    func containsPointer(_ p: CGPoint) -> Bool {
+        // Project into the axes of the actual rotated frame, including the
+        // narrow bridge between the frame and the rotation knob.
+        func within(_ a: CGPoint, _ b: CGPoint, margin: CGFloat, strip: Bool = false) -> Bool {
+            let dx = b.x - a.x, dy = b.y - a.y
+            let length = hypot(dx, dy)
+            guard length > 0 else { return false }
+            let x = p.x - a.x, y = p.y - a.y
+            let along = (x * dx + y * dy) / length
+            return along >= -margin && along <= length + margin &&
+                (!strip || abs(x * dy - y * dx) <= margin * length)
+        }
+        return within(stem, knob, margin: 11, strip: true) ||
+            (within(corners[0], corners[1], margin: 8) && within(corners[0], corners[3], margin: 8))
+    }
+
     @MainActor
     func cursor(for handle: AnnotationHandle) -> NSCursor {
         switch handle {
@@ -95,10 +111,8 @@ struct AnnotationControls {
         let outline = CGMutablePath()
         outline.addLines(between: corners)
         outline.closeSubpath()
-        if selected {
-            outline.move(to: stem)
-            outline.addLine(to: knob)
-        }
+        outline.move(to: stem)
+        outline.addLine(to: knob)
         ctx.setStrokeColor(white)
         ctx.setLineWidth(2.5)
         ctx.addPath(outline)
@@ -108,7 +122,7 @@ struct AnnotationControls {
         if !selected { ctx.setLineDash(phase: 0, lengths: [4, 3]) }
         ctx.addPath(outline)
         ctx.strokePath()
-        guard selected else { return }
+        ctx.setLineDash(phase: 0, lengths: [])
 
         ctx.setFillColor(white)
         for p in corners {

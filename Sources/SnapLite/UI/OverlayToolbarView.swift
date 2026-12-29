@@ -42,7 +42,7 @@ struct OverlayToolbarView: View {
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("编辑批注")
-                    .help("编辑批注 (H) · 选中后按 ⌫ 删除")
+                    .help("连续编辑批注 (H) · 也可直接拖动批注")
                 }
                 ForEach(AnnotationTool.allCases) { tool in
                     Button { onTool(.annotate(tool)) } label: {

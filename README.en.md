@@ -11,7 +11,7 @@ Hover over text to preview a paragraph. Scroll to select a single line or expand
 
 Click outside the selected region to extend it while keeping your annotations in place. Drag from the dimmed area to start a new selection. Press Escape to exit the entire capture, even while dragging or typing.
 
-The hand tool appears after you draw an annotation. Click it or press `H` to select the latest annotation. Drag the annotation to move it, a corner to resize it proportionally, or the blue handle to rotate it. Hold Shift to snap to 15° increments. Press Backspace to delete the selected annotation or Space to adjust the capture region again.
+Hover over an annotation to reveal its handles. Drag the annotation to move it, a corner to resize it proportionally, or the blue handle to rotate it. Hold Shift to snap to 15° increments. Click to select, then press Backspace to delete. Keep drawing in empty space or hold Option to start a new mark over an existing one. Press `H` to keep the hand tool active or Space to adjust the capture region.
 
 Press `⌘⇧P` to pin an image from the clipboard. Scroll to zoom, hold Control and scroll to adjust opacity, or double-click to close.
 

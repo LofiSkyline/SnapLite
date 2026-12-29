@@ -26,11 +26,10 @@ final class CaptureOverlayWindowController: NSObject {
     private var hoverRect: CGRect? { hover.rect }
     private var glyphs: [GlyphTarget] = []
     private var hoveredGlyph: GlyphTarget?
-    private var selectedAnnotationID: UUID?
-    private var hoveredAnnotationID: UUID?
+    private var interaction = AnnotationInteraction()
     private var selectedAnnotation: AnnotationItem? {
         if case .moving(let drag) = gesture { return drag.preview }
-        guard let id = selectedAnnotationID else { return nil }
+        guard let id = interaction.selectedID else { return nil }
         return content.document.items.first { $0.id == id }
     }
     private var glyphTask: Task<Void, Never>?
@@ -255,8 +254,7 @@ final class CaptureOverlayWindowController: NSObject {
         guard commitEditor() else { return }
         guard tool != .move || state.hasEditableAnnotations else { return }
         state.activeTool = tool == state.activeTool ? nil : tool
-        selectedAnnotationID = state.activeTool == .move ? content.lastEditableAnnotation?.id : nil
-        hoveredAnnotationID = nil
+        interaction.select(state.activeTool == .move ? content.lastEditableAnnotation : nil)
         clearGlyphs()
         if state.activeTool == .annotate(.replaceCharacter) { locateGlyphs() }
         moved(to: desktop.point(fromScreen: NSEvent.mouseLocation), suppressSnap: false)
@@ -284,19 +282,15 @@ final class CaptureOverlayWindowController: NSObject {
         if gesture == nil { updateAnnotationTools() }
         clearGlyphs()
         if state.activeTool == .annotate(.replaceCharacter) { locateGlyphs() }
-        if state.activeTool == .move { moved(to: currentPoint, suppressSnap: false) }
+        if gesture == nil { moved(to: currentPoint, suppressSnap: NSEvent.modifierFlags.contains(.option)) }
         if state.activeTool == nil { positionToolbar() }
         redraw()
     }
 
     private func updateAnnotationTools() {
         let latest = content.lastEditableAnnotation
-        if state.activeTool == .move {
-            if latest == nil { state.activeTool = nil }
-            // Removing a selection must not arm another annotation for deletion.
-            if selectedAnnotation == nil { selectedAnnotationID = nil }
-            hoveredAnnotationID = nil
-        }
+        if state.activeTool == .move && latest == nil { state.activeTool = nil }
+        if let selection { interaction.reconcile(items: content.document.items, in: selection) }
         let showHand = latest != nil
         if state.hasEditableAnnotations != showHand {
             state.hasEditableAnnotations = showHand
@@ -433,7 +427,7 @@ final class CaptureOverlayWindowController: NSObject {
         }
         guard gesture == nil else { return }
         if event.keyCode == 51 || event.keyCode == 117 { // Backspace / forward Delete
-            guard !event.isARepeat, editor == nil, state.activeTool == .move,
+            guard !event.isARepeat, editor == nil,
                   event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
                   let item = selectedAnnotation else { return }
             content.removeAnnotation(id: item.id)
@@ -539,25 +533,25 @@ final class CaptureOverlayWindowController: NSObject {
         stepHover(outward: outward, wrap: false)
     }
 
+    private func annotationTarget(at point: CGPoint, in rect: CGRect, bypass: Bool) -> AnnotationInteraction.Target? {
+        let drawingThrough = state.activeTool != .move && bypass
+        return interaction.target(at: point, in: rect, items: content.document.items,
+            bypass: drawingThrough || editor != nil || state.activeTool == .annotate(.replaceCharacter))
+    }
+
     fileprivate func moved(to pt: CGPoint, suppressSnap: Bool) {
         guard gesture == nil, let canvas = canvas(at: pt) else { return }
         currentPoint = pt
         if let rect = selection {
+            let oldHover = interaction.hoveredID
+            let target = annotationTarget(at: pt, in: rect, bypass: suppressSnap)
+            if oldHover != interaction.hoveredID { redraw() }
+            if let target, let controls = AnnotationControls(target.item, in: rect) {
+                controls.cursor(for: target.handle).set()
+                return
+            }
             if state.activeTool == .move {
-                let hover: UUID?
-                if let item = selectedAnnotation, let controls = AnnotationControls(item, in: rect),
-                   let handle = controls.hitTest(pt) {
-                    controls.cursor(for: handle).set()
-                    hover = nil
-                } else {
-                    let item = content.annotation(at: pt)
-                    (item == nil ? NSCursor.arrow : NSCursor.openHand).set()
-                    hover = item?.id == selectedAnnotationID ? nil : item?.id
-                }
-                if hoveredAnnotationID != hover {
-                    hoveredAnnotationID = hover
-                    redraw()
-                }
+                NSCursor.arrow.set()
                 return
             }
             let next = glyph(at: pt)
@@ -597,13 +591,17 @@ final class CaptureOverlayWindowController: NSObject {
         guard commitEditor() else { return }
         currentPoint = point
         if let canvas = canvas(at: point) { focus(canvas) }
-        // An annotation handle can be outside the crop. It takes precedence
-        // over a press in the dimmed area, even in a very small selection.
-        if state.activeTool == .move, let selection, let item = selectedAnnotation,
-           let controls = AnnotationControls(item, in: selection), let handle = controls.hitTest(point) {
-            hoveredAnnotationID = nil
-            gesture = .moving(AnnotationDrag(item, at: point, in: selection, handle: handle))
-            controls.cursor(for: handle).set()
+        // Visible grips can extend outside the crop. Resolve them before
+        // resizing the capture or starting another drawing gesture.
+        if let selection, let hit = annotationTarget(at: point, in: selection,
+                                                      bypass: event.modifierFlags.contains(.option)) {
+            interaction.select(hit.item)
+            gesture = .moving(AnnotationDrag(hit.item, at: point, in: selection, handle: hit.handle))
+            if hit.handle == .move {
+                NSCursor.closedHand.set()
+            } else {
+                AnnotationControls(hit.item, in: selection)?.cursor(for: hit.handle).set()
+            }
             redraw()
             return
         }
@@ -612,17 +610,10 @@ final class CaptureOverlayWindowController: NSObject {
             gesture = .outside(press)
             return
         }
-        if state.activeTool == .move, let selection {
-            hoveredAnnotationID = nil
-            if let item = content.annotation(at: point) {
-                selectedAnnotationID = item.id
-                gesture = .moving(AnnotationDrag(item, at: point, in: selection))
-                NSCursor.closedHand.set()
-            } else {
-                selectedAnnotationID = nil
-                NSCursor.arrow.set()
-            }
-            redraw()
+        interaction.select(nil)
+        redraw()
+        if state.activeTool == .move, selection != nil {
+            NSCursor.arrow.set()
             return
         }
         if let sel = selection, let handle = SelectionHandle.hitTest(point, in: sel, tolerance: 5) {
@@ -681,8 +672,7 @@ final class CaptureOverlayWindowController: NSObject {
         state.canUndo = false
         state.canRedo = false
         state.hasEditableAnnotations = false
-        selectedAnnotationID = nil
-        hoveredAnnotationID = nil
+        interaction.select(nil)
         clearHover()
         toolbar?.removeFromSuperview()
     }
@@ -813,8 +803,8 @@ final class CaptureOverlayWindowController: NSObject {
         ctx.stroke(rect.insetBy(dx: 0.75, dy: 0.75))
         guard selection != nil, outsidePreview == nil else { return }
 
-        if state.activeTool == .move {
-            if let id = hoveredAnnotationID, let item = content.document.items.first(where: { $0.id == id }) {
+        if state.activeTool == .move || interaction.selectedID != nil || interaction.hoveredID != nil {
+            if let id = interaction.hoveredID, let item = content.document.items.first(where: { $0.id == id }) {
                 AnnotationControls(item, in: rect)?.draw(in: ctx, selected: false)
             }
             if let item = selectedAnnotation {
