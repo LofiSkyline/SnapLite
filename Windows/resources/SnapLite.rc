@@ -1,0 +1,27 @@
+#pragma code_page(65001)
+#include <windows.h>
+101 ICON "SnapLite.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,2,0,1
+ PRODUCTVERSION 0,2,0,1
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "CompanyName", "SnapLite contributors\0"
+      VALUE "FileDescription", "SnapLite 截屏与贴图\0"
+      VALUE "FileVersion", "0.2.0.1\0"
+      VALUE "OriginalFilename", "SnapLite.exe\0"
+      VALUE "ProductName", "SnapLite\0"
+      VALUE "ProductVersion", "0.2.0 (Windows x64 local preview)\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x804, 1200
+  END
+END

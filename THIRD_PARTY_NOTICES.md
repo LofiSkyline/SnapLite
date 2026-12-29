@@ -2,7 +2,7 @@
 
 ## Evan
 
-SnapLite 的智能吸附、单字修改和识别结果对照等交互参考了 [Evan](https://github.com/LofiSkyline/evan-ocr/tree/4387d4ceca36a7438608c16061c87587f6010791)。SnapLite 使用 Swift 和 macOS 系统框架实现，不打包 Evan 的 Windows 可执行文件、Qt 运行库、翻译服务或模型。以下保留参考项目的许可声明。
+SnapLite 的智能吸附、单字修改和识别结果对照等交互参考了 [Evan](https://github.com/LofiSkyline/evan-ocr/tree/4387d4ceca36a7438608c16061c87587f6010791)。macOS 版使用 Swift 和系统框架，Windows x64 版使用 C++20 和 Win32。两端均不打包 Evan 的 Windows 可执行文件、Qt 运行库、翻译服务或模型。以下保留参考项目的许可声明。
 
 MIT License
 

@@ -1,6 +1,6 @@
-# SnapLite 使用指南
+# SnapLite macOS 使用指南
 
-[项目主页](../README.md) · [隐私说明](privacy.md)
+[项目主页](../README.md) · [Windows x64 使用指南](../Windows/README.md) · [隐私说明](privacy.md)
 
 ## 常用操作
 

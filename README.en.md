@@ -2,8 +2,23 @@
   <img src="Resources/SnapLite.icon/Assets/SnapLite.png" alt="SnapLite" width="104">
 </p>
 <h1 align="center">SnapLite</h1>
-<p align="center">A lightweight macOS utility for quickly capturing and pinning screenshots.</p>
-<p align="center"><a href="README.md">简体中文</a> · macOS 15+ · Swift 6 · <a href="LICENSE">MIT</a></p>
+<p align="center">A lightweight tool for capturing and pinning screenshots on macOS and Windows.</p>
+<p align="center"><a href="README.md">简体中文</a> · macOS 15+ · Windows x64 · <a href="LICENSE">MIT</a></p>
+
+## Windows x64 source preview
+
+The [Windows client](Windows/README.md) uses C++20 and Win32. It supports smart selection, annotations, pinned images, offline OCR and custom shortcuts. With Visual Studio 2022 C++ desktop tools, the Windows 11 SDK and CMake tools installed, run these commands from the repository root.
+
+```bat
+Windows\build.cmd
+Windows\build\SnapLite.exe
+```
+
+Press Ctrl + Alt + 1 to capture a region, Ctrl + Alt + 2 to pin a clipboard image, or Ctrl + Alt + 3 for OCR. Press P to pin a selection. Drag an annotation to move it, a corner to resize it, or the blue handle to rotate it. Hold Alt to start a new mark over an existing one.
+
+## macOS
+
+These instructions describe the current branch. The latest published DMG may not include direct annotation editing yet.
 
 Press `⌘⇧1` and drag to select a region. Press Return to copy it or `⌘P` to pin it above other windows for reference.
 
@@ -15,7 +30,7 @@ Hover over an annotation to reveal its handles. Drag the annotation to move it, 
 
 Press `⌘⇧P` to pin an image from the clipboard. Scroll to zoom, hold Control and scroll to adjust opacity, or double-click to close.
 
-## Build and run
+### Build and run
 
 On Apple silicon with macOS 15 or later, you can download the DMG from [GitHub Releases](https://github.com/LofiSkyline/SnapLite/releases/latest) and drag SnapLite into Applications. The preview is ad hoc signed and has not been notarized by Apple. macOS may block it on first launch.
 
@@ -28,7 +43,7 @@ open dist/SnapLite.app
 
 Select the viewfinder icon in the menu bar. The interface is in Simplified Chinese. When prompted, allow SnapLite under **System Settings → Privacy & Security → Screen & System Audio Recording** and reopen the app. Run `swift test -c release` to run the tests.
 
-## Shortcuts
+### Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
@@ -41,7 +56,7 @@ Select the viewfinder icon in the menu bar. The interface is in Simplified Chine
 
 Use **快捷键设置** to change the shortcuts. Press E after selecting an area to replace a single character. Scrolling captures and recordings work on one display at a time. Review long captures for missing content on repetitive pages or after fast scrolling.
 
-## Privacy and distribution
+### Privacy and distribution
 
 Recognition runs locally. Selecting a region starts OCR in the background. Opening the OCR window may copy text to the clipboard. Copying an image also writes a local PNG cache in `~/Library/Caches/SnapLite/`. The session history disappears on quit, but cached files can remain. See [privacy details](docs/privacy.md).
 

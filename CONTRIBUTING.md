@@ -6,6 +6,12 @@
 
 ## 本地验证
 
+### Windows x64
+
+在 Windows 命令提示符中从仓库根目录运行 `Windows\build.cmd`，完成 x64 构建和 CTest。默认测试使用合成数据，不读取实际屏幕或剪贴板。工具链和可选窗口测试见 [Windows 使用指南](Windows/README.md)。
+
+### macOS
+
 开发环境需要 macOS 15+ 和 Xcode 16+。在项目根目录运行以下命令即可测试、打包和启动应用。
 
 ```bash
