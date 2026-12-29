@@ -61,7 +61,69 @@ final class SmartSelectionTests: XCTestCase {
         let spanningWindow = CGRect(x: -100, y: 15, width: 410, height: 400)
         let detector = SmartSelection(image: screenshot, canvasSize: frame.size,
                                       windows: [window, window, spanningWindow, frame])
-        XCTAssertEqual(detector.candidates(at: CGPoint(x: 100, y: 95)), [window, spanningWindow.intersection(frame), frame])
+        XCTAssertEqual(detector.candidates(at: CGPoint(x: 100, y: 95)), [window, frame])
+        XCTAssertEqual(detector.candidates(at: CGPoint(x: 40, y: 150)), [spanningWindow.intersection(frame), frame])
+    }
+
+    func testFrontWindowWinsBeforeAndAfterLookingAtPixels() throws {
+        let front = CGRect(x: 20, y: 30, width: 285, height: 220)
+        let back = CGRect(x: 200, y: 90, width: 180, height: 100)
+        let shot = try image { ctx in
+            ctx.setFillColor(gray: 0.2, alpha: 1)
+            ctx.fill(back)
+            ctx.setFillColor(gray: 0.8, alpha: 1)
+            ctx.fill(front)
+        }
+        let immediate = SmartSelection(canvasSize: frame.size, windows: [front, back])
+        for selector in [immediate, immediate.analyzing(shot)] {
+            XCTAssertEqual(selector.candidates(at: CGPoint(x: 250, y: 150)), [front, frame])
+            let exposed = CGPoint(x: 350, y: 150)
+            XCTAssertEqual(selector.frontWindow(at: exposed), back)
+            XCTAssertTrue(selector.candidates(at: exposed).contains(back))
+            XCTAssertFalse(selector.candidates(at: exposed).contains(front))
+        }
+    }
+
+    func testLocalPassMapsRetinaCoordinatesAndRejectsCutOffEdges() throws {
+        let size = CGSize(width: 1100, height: 760)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 2200, height: 1520,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: 1520)
+        context.scaleBy(x: 2, y: -2)
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(origin: .zero, size: size))
+        let panel = CGRect(x: 175, y: 130, width: 670, height: 480)
+        let control = CGRect(x: 484, y: 310, width: 106, height: 40)
+        context.setFillColor(gray: 0.8, alpha: 1)
+        context.fill(panel)
+        context.setFillColor(gray: 0.2, alpha: 1)
+        context.fill(control)
+        let screenshot = try XCTUnwrap(context.makeImage())
+        let window = CGRect(x: 20, y: 60, width: 980, height: 630)
+        let point = CGPoint(x: 500.5, y: 325)
+        let index = SmartSelection(canvasSize: size, windows: [window])
+        let local = index.analyzing(screenshot, near: point)
+        let display = CGRect(origin: .zero, size: size)
+        XCTAssertEqual(index.candidates(at: point), [window, display])
+        XCTAssertEqual(local.candidates(at: point), [control, window, display])
+        XCTAssertEqual(local.analyzing(screenshot).candidates(at: point), [control, panel, window, display])
+    }
+
+    func testDetectedRegionCannotSpanTheCornerOfAnotherWindow() throws {
+        let front = CGRect(x: 230, y: 155, width: 150, height: 130)
+        let back = CGRect(x: 20, y: 20, width: 330, height: 235)
+        // Transparent or rounded corners can leave the old card edge visible
+        // in the pixels even though the foreground window covers part of it.
+        let shot = try image { ctx in
+            ctx.setFillColor(gray: 0.6, alpha: 1)
+            ctx.fill(card)
+            ctx.setFillColor(gray: 0.15, alpha: 1)
+            ctx.fill(button)
+        }
+        let detector = SmartSelection(image: shot, canvasSize: frame.size, windows: [front, back])
+        XCTAssertEqual(detector.candidates(at: CGPoint(x: 120, y: 85)), [button, back, frame])
+        XCTAssertEqual(detector.candidates(at: CGPoint(x: 250, y: 170)), [front, frame])
     }
 
     func testUniformBackgroundHasOnlyRootCandidateAndNoOffscreenTargets() throws {

@@ -22,7 +22,39 @@ struct DisplaySnapshot: Sendable {
     let screenFrame: CGRect
     let backingScaleFactor: CGFloat
     let displayID: CGDirectDisplayID
+    /// Display-local points, front to back when the window server supplies an order.
     var windowRects: [CGRect] = []
+}
+
+enum WindowOrder {
+    typealias Window = (id: CGWindowID, frame: CGRect)
+
+    static func onScreen(_ windows: [Window]) -> [CGRect] {
+        guard !windows.isEmpty, !Task.isCancelled else { return [] }
+        // Quartz guarantees front-to-back order for optionOnScreenOnly.
+        // Read only IDs and visibility. Geometry comes from the capture snapshot.
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                              kCGNullWindowID) as? [NSDictionary]
+        return frames(windows, orderedBy: info)
+    }
+
+    static func frames(_ windows: [Window], orderedBy info: [NSDictionary]?) -> [CGRect] {
+        guard let info, !info.isEmpty else { return windows.map(\.frame) }
+        var byID = Dictionary(windows.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
+        return info.compactMap { entry in
+            guard let id = entry[kCGWindowNumber] as? NSNumber,
+                  (entry[kCGWindowAlpha] as? NSNumber)?.doubleValue != 0 else { return nil }
+            return byID.removeValue(forKey: id.uint32Value)
+        }
+    }
+
+    static func localFrames(_ windows: [CGRect], on frame: CGRect, primaryTop: CGFloat) -> [CGRect] {
+        let bounds = CGRect(origin: .zero, size: frame.size)
+        return windows.compactMap { window in
+            let rect = window.offsetBy(dx: -frame.minX, dy: frame.maxY - primaryTop).intersection(bounds)
+            return rect.width >= 24 && rect.height >= 20 ? rect : nil
+        }
+    }
 }
 
 @MainActor
@@ -99,7 +131,9 @@ enum ScreenCaptureService {
         let ownApps = content.applications.filter { $0.processID == pid }
         let windows = content.windows.filter {
             $0.isOnScreen && $0.windowLayer == 0 && $0.owningApplication?.processID != pid
-        }.map(\.frame)
+        }.map { (id: $0.windowID, frame: $0.frame) }
+        // Get the order once, concurrently with the per-display captures.
+        async let orderedWindows = WindowOrder.onScreen(windows)
 
         var requests: [Task<DisplaySnapshot, Error>] = []
         defer { for request in requests { request.cancel() } }
@@ -110,12 +144,6 @@ enum ScreenCaptureService {
             }
             let frame = screen.frame
             let scale = screen.backingScaleFactor
-            let origin = CGPoint(x: frame.minX, y: primaryTop - frame.maxY)
-            let localWindows = windows.compactMap { window -> CGRect? in
-                let rect = window.offsetBy(dx: -origin.x, dy: -origin.y)
-                    .intersection(CGRect(origin: .zero, size: frame.size))
-                return rect.width >= 24 && rect.height >= 20 ? rect : nil
-            }
             requests.append(Task { @MainActor in
                 try Task.checkCancellation()
                 let filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
@@ -126,13 +154,16 @@ enum ScreenCaptureService {
                 config.pixelFormat = kCVPixelFormatType_32BGRA
                 let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                 return DisplaySnapshot(image: image, screenFrame: frame, backingScaleFactor: scale,
-                                       displayID: display.displayID, windowRects: localWindows)
+                                       displayID: display.displayID)
             })
         }
         var snapshots: [DisplaySnapshot] = []
+        let frames = await orderedWindows
         for request in requests {
-            snapshots.append(try await request.value)
+            var snapshot = try await request.value
             try Task.checkCancellation()
+            snapshot.windowRects = WindowOrder.localFrames(frames, on: snapshot.screenFrame, primaryTop: primaryTop)
+            snapshots.append(snapshot)
         }
         return DesktopSnapshot(displays: snapshots)
     }

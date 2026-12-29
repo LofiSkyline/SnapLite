@@ -53,7 +53,7 @@ final class MagnifierLoupeView: NSView {
     private let crossV = NSView()
     private let hexLabel = NSTextField(labelWithString: "HEX  #000000")
     private let rgbLabel = NSTextField(labelWithString: "RGB  0, 0, 0")
-    private let hintLabel = NSTextField(labelWithString: "拖动框选 · Tab 切换 · C 取色")
+    private let hintLabel = NSTextField(labelWithString: "滚轮切换 · 拖动框选 · C 取色")
 
     static let cardSize = CGSize(width: 162, height: 178)
 
@@ -140,13 +140,11 @@ final class MagnifierLoupeView: NSView {
 @MainActor
 final class CaptureTextEditor: NSTextView {
     var commit: (() -> Void)?
-    var dismiss: (() -> Void)?
     var singleCharacter = false
 
     override func keyDown(with event: NSEvent) {
         guard !hasMarkedText() else { return super.keyDown(with: event) }
         switch event.keyCode {
-        case 53: dismiss?()
         case 36, 76:
             if !singleCharacter && event.modifierFlags.contains(.shift) {
                 insertNewline(nil)

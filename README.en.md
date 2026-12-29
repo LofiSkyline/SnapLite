@@ -7,11 +7,17 @@
 
 Press `⌘⇧1` and drag to select a region. Press Return to copy it or `⌘P` to pin it above other windows for reference.
 
-The hand tool appears after you draw an annotation. Click it or press `H` to select the latest annotation. Drag the annotation to move it, a corner to resize it proportionally, or the blue handle to rotate it. Hold Shift to snap to 15° increments. Press Backspace to delete the selected annotation, Escape during a drag to cancel, or Space to adjust the capture region again.
+Hover over text to preview a paragraph. Scroll to select a single line or expand to a message with its avatar or illustration when the layout allows. Click to confirm, or drag to draw your own region.
+
+Click outside the selected region to extend it while keeping your annotations in place. Drag from the dimmed area to start a new selection. Press Escape to exit the entire capture, even while dragging or typing.
+
+The hand tool appears after you draw an annotation. Click it or press `H` to select the latest annotation. Drag the annotation to move it, a corner to resize it proportionally, or the blue handle to rotate it. Hold Shift to snap to 15° increments. Press Backspace to delete the selected annotation or Space to adjust the capture region again.
 
 Press `⌘⇧P` to pin an image from the clipboard. Scroll to zoom, hold Control and scroll to adjust opacity, or double-click to close.
 
 ## Build and run
+
+On Apple silicon with macOS 15 or later, you can download the DMG from [GitHub Releases](https://github.com/LofiSkyline/SnapLite/releases/latest) and drag SnapLite into Applications. The preview is ad hoc signed and has not been notarized by Apple. macOS may block it on first launch.
 
 Use macOS 15 or later with Xcode 16 or later and Swift 6. From the root of the source checkout or extracted ZIP, run the following commands.
 
@@ -26,7 +32,7 @@ Select the viewfinder icon in the menu bar. The interface is in Simplified Chine
 
 | Shortcut | Action |
 | --- | --- |
-| ⌘⇧1 | Select a region across displays. Tab cycles through suggested regions. |
+| ⌘⇧1 | Hover to preview, scroll to change the suggested region, then click to select. You can also drag across displays. |
 | ⌘⇧P | Pin a clipboard image above other windows. |
 | ⌘⇧2 | Copy a composite of all displays. |
 | ⌘⇧O | Recognize Chinese or English text and edit it alongside the image. |

@@ -68,7 +68,7 @@ struct OverlayToolbarView: View {
                 separator
                 icon("pin", help: "悬浮贴图 (⌘P)", action: onPin)
                 icon("square.and.arrow.down", help: "保存 (⌘S)", action: onSave)
-                icon("xmark", help: "取消 (Esc)", action: onCancel)
+                icon("xmark", help: "退出截屏 (Esc)", action: onCancel)
                 Button(action: onCopy) {
                     Text("复制 ↩")
                         .font(.system(size: 12, weight: .semibold))

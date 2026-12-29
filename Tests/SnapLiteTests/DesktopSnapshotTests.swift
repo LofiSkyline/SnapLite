@@ -64,6 +64,36 @@ struct DesktopSnapshotTests {
         #expect(screen.crop(CGRect(x: 0, y: 0, width: 10, height: 28)) == nil)
     }
 
+    @Test @MainActor func outsideClickAcrossDisplaysKeepsInkInDesktopCoordinates() async throws {
+        let left = try display(2, CGRect(x: -120, y: 0, width: 120, height: 100), scale: 2, level: 0)
+        let right = try display(1, CGRect(x: 0, y: 0, width: 120, height: 100), scale: 1, level: 0)
+        let desktop = DesktopSnapshot(displays: [left, right])
+        let content = SelectionContent(desktop: desktop) { image in
+            OCRJob(image: image) { _ in OCRResult(lines: []) }
+        }
+        let crop = CGRect(x: 140, y: 40, width: 70, height: 50)
+        content.select(crop)
+        let mark = AnnotationItem(tool: .rect, color: .red, lineWidth: 3,
+                                  points: [CodablePoint(x: 150, y: 50), CodablePoint(x: 172, y: 72)])
+        content.add(mark)
+        let before = try #require(content.recognize())
+        #expect(before.image.width == 70)
+        #expect(try pixel(before.image, 10, 20)[0] > 225)
+
+        let click = desktop.point(fromScreen: CGPoint(x: -40, y: 80))
+        var press = try #require(OutsideSelectionGesture(at: click, selection: crop, within: desktop.bounds,
+                                                        allowsResize: true))
+        let expanded = press.finish(at: click)
+        content.select(expanded.rect, newSelection: expanded.newSelection)
+        await #expect(throws: CancellationError.self) { _ = try await before.result() }
+        let after = try #require(content.recognize())
+        #expect(content.document.items == [mark])
+        #expect(after.image.width == 260 && after.image.height == 140)
+        // The same desktop point (150, 60) now uses the left display's 2x scale.
+        #expect(try pixel(after.image, 140, 80)[0] > 225)
+        #expect(try pixel(after.image, 20, 40)[0] < 10)
+    }
+
     @Test @MainActor func moveOverlappingAnnotationsWithoutChangingOrderOrCrop() throws {
         let screen = DesktopSnapshot(displays: [try display(1, CGRect(x: 0, y: 0, width: 200, height: 120), scale: 2, level: 0)])
         let content = SelectionContent(desktop: screen)

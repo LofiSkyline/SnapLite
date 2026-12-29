@@ -20,9 +20,10 @@ final class CaptureOverlayWindowController: NSObject {
     private let loupe = MagnifierLoupeView(frame: .zero)
     private var currentPoint = CGPoint.zero
     private var colorHex = ""
-    private var snapChoices: [CGRect] = []
-    private var snapIndex = 0
-    private var hoverRect: CGRect? { snapChoices.indices.contains(snapIndex) ? snapChoices[snapIndex] : nil }
+    private var hover = SnapHover()
+    private var snapScroll = SnapScroll()
+    private var settleTask: Task<Void, Never>?
+    private var hoverRect: CGRect? { hover.rect }
     private var glyphs: [GlyphTarget] = []
     private var hoveredGlyph: GlyphTarget?
     private var selectedAnnotationID: UUID?
@@ -33,10 +34,15 @@ final class CaptureOverlayWindowController: NSObject {
         return content.document.items.first { $0.id == id }
     }
     private var glyphTask: Task<Void, Never>?
-    private var selection: CGRect? { content.rect }
+    private var outsidePreview: CGRect? {
+        if case .outside(let press) = gesture { return press.preview }
+        return nil
+    }
+    private var selection: CGRect? { outsidePreview ?? content.rect }
     private var gesture: Gesture?
     private enum Gesture {
         case creating(CGPoint, CGRect?)
+        case outside(OutsideSelectionGesture)
         case adjusting(SelectionHandle, CGRect, CGPoint)
         case drawing
         case moving(AnnotationDrag)
@@ -71,7 +77,6 @@ final class CaptureOverlayWindowController: NSObject {
             windows.append(window)
             canvases.append(canvas)
             window.orderFrontRegardless()
-            canvas.analyze()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(cancel),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -93,12 +98,17 @@ final class CaptureOverlayWindowController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
         if let canvas = canvas(at: currentPoint) ?? canvases.first {
             focus(canvas)
-            moved(to: currentPoint, suppressSnap: false)
+            moved(to: currentPoint, suppressSnap: NSEvent.modifierFlags.contains(.option))
         }
+        // The first hit test above needs no pixels. Refine the display under
+        // the pointer first and analyze the rest at background priority.
+        for canvas in canvases { canvas.analyze(near: currentPoint) }
     }
 
     func close() {
         NotificationCenter.default.removeObserver(self)
+        gesture = nil
+        clearHover()
         NSCursor.arrow.set()
         dismissEditor()
         clearGlyphs()
@@ -151,7 +161,7 @@ final class CaptureOverlayWindowController: NSObject {
     }
 
     private func positionToolbar() {
-        guard let toolbar, let rect = selection, let canvas = selectionCanvas else { return }
+        guard outsidePreview == nil, let toolbar, let rect = selection, let canvas = selectionCanvas else { return }
         mount(toolbar, in: canvas)
         let visible = rect.intersection(canvas.bounds)
         let size = toolbar.fittingSize
@@ -217,7 +227,8 @@ final class CaptureOverlayWindowController: NSObject {
             // Edge detection may return fractional boundaries after downsampling.
             content.select(rect.integral.intersection(desktop.bounds))
         }
-        guard let rect = selection, rect.width >= 10, rect.height >= 10, let canvas = selectionCanvas else {
+        let minimum = OutsideSelectionGesture.minimumSide
+        guard let rect = selection, rect.width >= minimum, rect.height >= minimum, let canvas = selectionCanvas else {
             content.select(nil)
             badge.removeFromSuperview()
             redraw()
@@ -369,13 +380,12 @@ final class CaptureOverlayWindowController: NSObject {
         field.singleCharacter = glyph != nil
         field.string = glyph?.text ?? ""
         field.commit = { [weak self] in self?.commitEditor() }
-        field.dismiss = { [weak self] in self?.dismissEditor() }
         editor = field
         editTarget = (point, glyph)
         canvas.addSubview(field)
         canvas.window?.makeFirstResponder(field)
         field.selectAll(nil)
-        showBadge(glyph == nil ? "回车添加 · ⇧回车换行 · Esc 取消" : "输入一个字 · 回车确认 · Esc 取消")
+        showBadge(glyph == nil ? "回车添加 · ⇧回车换行 · Esc 退出截屏" : "输入一个字 · 回车确认 · Esc 退出截屏")
     }
 
     private func dismissEditor() {
@@ -418,14 +428,7 @@ final class CaptureOverlayWindowController: NSObject {
 
     fileprivate func keyDown(_ event: NSEvent) {
         if event.keyCode == 53 {
-            if case .moving = gesture {
-                gesture = nil
-                showBadge()
-                moved(to: currentPoint, suppressSnap: false)
-                redraw()
-            } else if !event.isARepeat {
-                cancel()
-            }
+            cancel()
             return
         }
         guard gesture == nil else { return }
@@ -438,10 +441,8 @@ final class CaptureOverlayWindowController: NSObject {
             return
         }
         let key = event.charactersIgnoringModifiers?.lowercased()
-        if event.keyCode == 48, selection == nil, !snapChoices.isEmpty {
-            let count = snapChoices.count
-            snapIndex = (snapIndex + (event.modifierFlags.contains(.shift) ? count - 1 : 1)) % count
-            redraw()
+        if event.keyCode == 48, selection == nil {
+            stepHover(outward: !event.modifierFlags.contains(.shift), wrap: true)
             return
         }
         if selection == nil {
@@ -477,9 +478,65 @@ final class CaptureOverlayWindowController: NSObject {
     }
 
     fileprivate func analysisReady(_ canvas: CaptureCanvasView) {
-        if selection == nil, gesture == nil, canvas.bounds.contains(currentPoint) {
-            moved(to: currentPoint, suppressSnap: NSEvent.modifierFlags.contains(.option))
+        // An empty hover while the pointer is on this display means Option is
+        // held. A late result must never override it or a mouse-down target.
+        if selection == nil, gesture == nil, hoverRect != nil, canvas.bounds.contains(currentPoint) {
+            updateHover(at: currentPoint, on: canvas)
         }
+    }
+
+    private func clearHover() {
+        settleTask?.cancel()
+        settleTask = nil
+        hover = SnapHover()
+        snapScroll = SnapScroll()
+    }
+
+    private func updateHover(at point: CGPoint, on canvas: CaptureCanvasView) {
+        let origin = canvas.bounds.origin
+        let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        let targets = canvas.smart.targets(at: local)
+        let boxes = targets.choices.map { $0.offsetBy(dx: origin.x, dy: origin.y) }
+        let preferred = targets.preferred?.offsetBy(dx: origin.x, dy: origin.y)
+        let front = canvas.smart.frontWindow(at: local)?.offsetBy(dx: origin.x, dy: origin.y)
+        let previous = hoverRect
+        hover.update(at: point, choices: boxes, window: front, now: ProcessInfo.processInfo.systemUptime,
+                     preferred: preferred)
+        if previous != hoverRect { redraw() }
+        scheduleRefinement()
+    }
+
+    private func scheduleRefinement() {
+        // At most one wake-up is pending, even for a high polling-rate mouse.
+        guard let deadline = hover.deadline, settleTask == nil else { return }
+        let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+        settleTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.settleTask = nil
+            guard self.gesture == nil, self.selection == nil else { return }
+            let previous = self.hoverRect
+            self.hover.settle(at: ProcessInfo.processInfo.systemUptime)
+            if self.hoverRect != previous { self.redraw() }
+            self.scheduleRefinement()
+        }
+    }
+
+    private func stepHover(outward: Bool, wrap: Bool) {
+        let previous = hoverRect
+        hover.step(outward: outward, wrap: wrap)
+        if previous != hoverRect { redraw() }
+    }
+
+    fileprivate func scrolled(at point: CGPoint, event: NSEvent) {
+        guard gesture == nil, selection == nil, !event.modifierFlags.contains(.option),
+              event.momentumPhase.isEmpty, let canvas = canvas(at: point) else { return }
+        if event.phase.contains(.began) { snapScroll = SnapScroll() }
+        guard let outward = snapScroll.step(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
+                                           precise: event.hasPreciseScrollingDeltas, now: event.timestamp) else { return }
+        currentPoint = point
+        updateHover(at: point, on: canvas)
+        stepHover(outward: outward, wrap: false)
     }
 
     fileprivate func moved(to pt: CGPoint, suppressSnap: Bool) {
@@ -521,13 +578,12 @@ final class CaptureOverlayWindowController: NSObject {
         NSCursor.crosshair.set()
         let local = CGPoint(x: pt.x - canvas.bounds.minX, y: pt.y - canvas.bounds.minY)
         let previous = hoverRect
-        let candidates = suppressSnap ? [] : canvas.smart?.candidates(at: local) ?? []
-        let boxes = candidates.map { $0.offsetBy(dx: canvas.bounds.minX, dy: canvas.bounds.minY) }
-        if snapChoices != boxes {
-            snapChoices = boxes
-            snapIndex = 0
+        if suppressSnap {
+            clearHover()
+            if previous != nil { redraw() }
+        } else {
+            updateHover(at: pt, on: canvas)
         }
-        if previous != hoverRect { redraw() }
         let colors = canvas.sample(at: local)
         colorHex = colors.hex
         mount(loupe, in: canvas)
@@ -541,14 +597,24 @@ final class CaptureOverlayWindowController: NSObject {
         guard commitEditor() else { return }
         currentPoint = point
         if let canvas = canvas(at: point) { focus(canvas) }
-        // Handles can extend past the crop. Test them before the crop edges.
+        // An annotation handle can be outside the crop. It takes precedence
+        // over a press in the dimmed area, even in a very small selection.
+        if state.activeTool == .move, let selection, let item = selectedAnnotation,
+           let controls = AnnotationControls(item, in: selection), let handle = controls.hitTest(point) {
+            hoveredAnnotationID = nil
+            gesture = .moving(AnnotationDrag(item, at: point, in: selection, handle: handle))
+            controls.cursor(for: handle).set()
+            redraw()
+            return
+        }
+        if let selection, let press = OutsideSelectionGesture(at: point, selection: selection,
+                                                              within: desktop.bounds, allowsResize: state.activeTool != .move) {
+            gesture = .outside(press)
+            return
+        }
         if state.activeTool == .move, let selection {
             hoveredAnnotationID = nil
-            if let item = selectedAnnotation, let controls = AnnotationControls(item, in: selection),
-               let handle = controls.hitTest(point) {
-                gesture = .moving(AnnotationDrag(item, at: point, in: selection, handle: handle))
-                controls.cursor(for: handle).set()
-            } else if let item = content.annotation(at: point) {
+            if let item = content.annotation(at: point) {
                 selectedAnnotationID = item.id
                 gesture = .moving(AnnotationDrag(item, at: point, in: selection))
                 NSCursor.closedHand.set()
@@ -592,23 +658,33 @@ final class CaptureOverlayWindowController: NSObject {
             }
             return
         }
-        if selection != nil {
-            state.activeTool = nil
-            clearGlyphs()
+        let candidate: CGRect?
+        if !event.modifierFlags.contains(.option), let canvas = canvas(at: point) {
+            // Refresh the window under a coalesced mouse event. Commit the
+            // highlighted level, never a finer result delivered after this press.
+            updateHover(at: point, on: canvas)
+            candidate = hoverRect
+        } else {
+            candidate = nil
         }
-        let candidate = event.modifierFlags.contains(.option) ? nil : hoverRect
         gesture = .creating(point, candidate)
-        content.select(nil, newSelection: true)
+        startNewSelection(nil)
+        loupe.removeFromSuperview()
+        badge.removeFromSuperview()
+        redraw()
+    }
+
+    private func startNewSelection(_ rect: CGRect?) {
+        state.activeTool = nil
+        clearGlyphs()
+        content.select(rect, newSelection: true)
         state.canUndo = false
         state.canRedo = false
         state.hasEditableAnnotations = false
         selectedAnnotationID = nil
         hoveredAnnotationID = nil
-        snapChoices = []
+        clearHover()
         toolbar?.removeFromSuperview()
-        loupe.removeFromSuperview()
-        badge.removeFromSuperview()
-        redraw()
     }
 
     fileprivate func dragged(to point: CGPoint, snapAngle: Bool = false) {
@@ -620,10 +696,16 @@ final class CaptureOverlayWindowController: NSObject {
         case .creating(let origin, _):
             let area = CGRect(x: origin.x, y: origin.y, width: pt.x - origin.x, height: pt.y - origin.y)
             content.select(area.standardized.intersection(desktop.bounds))
+        case .outside(var press):
+            press.update(to: point)
+            guard press.preview != nil else { return }
+            self.gesture = .outside(press)
+            toolbar?.removeFromSuperview()
         case .adjusting(let handle, let initial, let origin):
             let delta = CGSize(width: (point.x - origin.x).rounded(), height: (point.y - origin.y).rounded())
             clearGlyphs()
-            content.select(handle.adjusting(initial, delta: delta, within: desktop.bounds, minimum: 10))
+            content.select(handle.adjusting(initial, delta: delta, within: desktop.bounds,
+                                            minimum: OutsideSelectionGesture.minimumSide))
         case .moving(var drag):
             drag.update(to: point, snap: snapAngle)
             self.gesture = .moving(drag)
@@ -649,6 +731,26 @@ final class CaptureOverlayWindowController: NSObject {
 
     fileprivate func released(at point: CGPoint, snapAngle: Bool = false) {
         guard let gesture else { return }
+        if case .outside(var press) = gesture {
+            let result = press.finish(at: point)
+            self.gesture = nil
+            currentPoint = point
+            if result.newSelection {
+                startNewSelection(result.rect)
+            } else if result.rect != content.rect {
+                clearGlyphs()
+                content.select(result.rect)
+            } else {
+                // An undersized replacement only hid the editing UI. Keep the
+                // existing image and OCR work, including any pending glyph lookup.
+                showBadge()
+                positionToolbar()
+                redraw()
+                return
+            }
+            finalizeSelection()
+            return
+        }
         if case .moving(var drag) = gesture {
             drag.update(to: point, snap: snapAngle)
             self.gesture = nil
@@ -658,7 +760,8 @@ final class CaptureOverlayWindowController: NSObject {
             showBadge()
             return
         }
-        if case .creating(let start, let candidate) = gesture, hypot(start.x - point.x, start.y - point.y) < 4 {
+        if case .creating(let start, let candidate) = gesture,
+           hypot(start.x - point.x, start.y - point.y) < OutsideSelectionGesture.dragThreshold {
             content.select(candidate)
         } else {
             dragged(to: point)
@@ -697,6 +800,7 @@ final class CaptureOverlayWindowController: NSObject {
 
         switch gesture {
         case .adjusting: break
+        case .outside where outsidePreview != nil: break
         case .moving(let drag): content.drawPreview(drag, in: ctx)
         default:
             if selection != nil, !content.document.items.isEmpty, let annotated = content.image() {
@@ -707,7 +811,7 @@ final class CaptureOverlayWindowController: NSObject {
         ctx.setStrokeColor(blue)
         ctx.setLineWidth(1.5)
         ctx.stroke(rect.insetBy(dx: 0.75, dy: 0.75))
-        guard selection != nil else { return }
+        guard selection != nil, outsidePreview == nil else { return }
 
         if state.activeTool == .move {
             if let id = hoveredAnnotationID, let item = content.document.items.first(where: { $0.id == id }) {
@@ -741,6 +845,16 @@ final class CaptureOverlayWindowController: NSObject {
 private final class CaptureWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 
+    // Route Escape before AppKit dispatches to a toolbar control or an editor
+    // with marked text. Only the capture windows opt into this behavior.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53, let canvas = contentView as? CaptureCanvasView {
+            canvas.keyDown(with: event)
+            return
+        }
+        super.sendEvent(event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let responder = firstResponder as? CaptureCanvasView, event.modifierFlags.contains(.command),
            let key = event.charactersIgnoringModifiers?.lowercased(), ["c", "s", "o", "p", "z"].contains(key) {
@@ -768,13 +882,14 @@ private final class CaptureCanvasView: NSView {
     let tile: DesktopSnapshot.Tile
     weak var owner: CaptureOverlayWindowController?
     private var analysisTask: Task<Void, Never>?
-    private(set) var smart: SmartSelection?
+    private(set) var smart: SmartSelection
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
     init(tile: DesktopSnapshot.Tile, owner: CaptureOverlayWindowController) {
         self.tile = tile
         self.owner = owner
+        self.smart = SmartSelection(canvasSize: tile.frame.size, windows: tile.snapshot.windowRects)
         super.init(frame: CGRect(origin: .zero, size: tile.frame.size))
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseMoved],
                                        owner: self, userInfo: nil))
@@ -782,16 +897,26 @@ private final class CaptureCanvasView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func analyze() {
-        let worker = Task.detached(priority: .userInitiated) { [tile] in
-            SmartSelection(image: tile.snapshot.image, canvasSize: tile.frame.size, windows: tile.snapshot.windowRects)
+    func analyze(near point: CGPoint) {
+        let active = tile.frame.contains(point)
+        analysisTask = Task.detached(priority: active ? .userInitiated : .utility) { [weak self, tile, smart] in
+            var index = smart
+            if active {
+                let local = CGPoint(x: point.x - tile.frame.minX, y: point.y - tile.frame.minY)
+                index = index.analyzing(tile.snapshot.image, near: local)
+                guard !Task.isCancelled else { return }
+                await self?.publish(index)
+            }
+            guard !Task.isCancelled else { return }
+            let complete = index.analyzing(tile.snapshot.image)
+            await self?.publish(complete)
         }
-        analysisTask = Task { [weak self] in
-            let regions = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            guard !Task.isCancelled, let self else { return }
-            self.smart = regions
-            self.owner?.analysisReady(self)
-        }
+    }
+
+    private func publish(_ index: SmartSelection) {
+        guard !Task.isCancelled, let owner else { return }
+        smart = index
+        owner.analysisReady(self)
     }
 
     func stop() {
@@ -804,6 +929,9 @@ private final class CaptureCanvasView: NSView {
     override func keyDown(with event: NSEvent) { owner?.keyDown(event) }
     override func mouseMoved(with event: NSEvent) {
         owner?.moved(to: point(event), suppressSnap: event.modifierFlags.contains(.option))
+    }
+    override func scrollWheel(with event: NSEvent) {
+        owner?.scrolled(at: point(event), event: event)
     }
     override func flagsChanged(with event: NSEvent) {
         owner?.moved(to: convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil),

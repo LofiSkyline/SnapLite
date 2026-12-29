@@ -1,4 +1,3 @@
-import Accelerate
 import CoreGraphics
 import Foundation
 
@@ -60,156 +59,127 @@ public enum SelectionHandle: CaseIterable, Sendable {
     }
 }
 
-/// Build off the main thread for each frozen desktop. Only the rectangles
-/// survive construction, so moving the cursor never reads the source bitmap.
+/// A frozen display in local, top-left points. Windows arrive front to back.
+/// System geometry is usable immediately, before any image analysis finishes.
 public struct SmartSelection: Sendable {
     private let canvas: CGRect
-    private let regions: [CGRect]
+    private let windows: [CGRect]
+    private var regions: [CGRect] = []
+    private var groups: [BorderlessGroup] = []
 
-    public init(image: CGImage, canvasSize: CGSize, windows: [CGRect]) {
-        let frame = CGRect(origin: .zero, size: canvasSize)
-        canvas = frame
+    public init(canvasSize: CGSize, windows: [CGRect]) {
         guard canvasSize.width.isFinite, canvasSize.height.isFinite,
               canvasSize.width > 0, canvasSize.height > 0 else {
-            regions = []
+            self.canvas = .zero
+            self.windows = []
             return
         }
-
-        // Window metadata is exact and takes precedence over nearby detected edges.
-        var boxes = windows.compactMap { window -> CGRect? in
+        let frame = CGRect(origin: .zero, size: canvasSize)
+        canvas = frame
+        self.windows = windows.compactMap { window in
             let rect = frame.intersection(window)
             return rect.width >= 10 && rect.height >= 10 ? rect : nil
         }
-        boxes += Self.detect(image: image, size: canvasSize)
-        regions = boxes
     }
 
-    /// Smallest target first, expanding out to its card, window and the whole screen.
+    public init(image: CGImage, canvasSize: CGSize, windows: [CGRect]) {
+        self.init(canvasSize: canvasSize, windows: windows)
+        self = analyzing(image)
+    }
+
+    /// Run off the main thread. A local pass can seed a later full-display pass.
+    public func analyzing(_ image: CGImage, near point: CGPoint? = nil) -> SmartSelection {
+        guard !canvas.isEmpty, !Task.isCancelled else { return self }
+        var result = self
+        guard let point else {
+            let layout = SelectionEdges.analyze(image: image, size: canvas.size)
+            result.regions += layout.outlines
+            result.regions += layout.text
+            result.groups = BorderlessGroups.detect(layout, canvas: canvas, windows: windows)
+            return result
+        }
+        guard canvas.contains(point) else { return self }
+        let w = min(canvas.width, 512), h = min(canvas.height, 384)
+        guard w * h < canvas.width * canvas.height * 0.5 else { return self }
+        // Match the point grid of the full pass even when the pointer is
+        // between two logical points on a Retina screen.
+        let local = CGRect(x: min(max(0, (point.x - w / 2).rounded()), canvas.width - w),
+                           y: min(max(0, (point.y - h / 2).rounded()), canvas.height - h), width: w, height: h)
+        let sx = CGFloat(image.width) / canvas.width, sy = CGFloat(image.height) / canvas.height
+        let pixels = local.applying(CGAffineTransform(scaleX: sx, y: sy)).integral
+            .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let crop = image.cropping(to: pixels) else { return self }
+        let area = pixels.applying(CGAffineTransform(scaleX: 1 / sx, y: 1 / sy))
+        let hits = SelectionEdges.detect(image: crop, size: area.size)
+        for box in hits {
+            // Never turn the edge of the temporary crop into an apparent control.
+            if (pixels.minX > 0 && box.minX < 2) || (pixels.minY > 0 && box.minY < 2) ||
+                (pixels.maxX < CGFloat(image.width) && box.maxX > area.width - 2) ||
+                (pixels.maxY < CGFloat(image.height) && box.maxY > area.height - 2) { continue }
+            result.regions.append(box.offsetBy(dx: area.minX, dy: area.minY))
+        }
+        return result
+    }
+
+    public func frontWindow(at point: CGPoint) -> CGRect? {
+        windows.first { $0.contains(point) }
+    }
+
+    /// Only the first window containing the pointer can own the current target.
+    /// Keep its exact bounds in preference to nearby detected outlines.
     public func candidates(at point: CGPoint) -> [CGRect] {
-        guard canvas.contains(point) else { return [] }
+        targets(at: point).choices
+    }
+
+    /// Keep wheel order geometric. The initial hover may prefer a paragraph
+    /// over its smaller line without hiding either choice.
+    public func targets(at point: CGPoint) -> (choices: [CGRect], preferred: CGRect?) {
+        guard canvas.contains(point) else { return ([], nil) }
+        let index = windows.firstIndex { $0.contains(point) }
+        let front = index.map { windows[$0] }
+        let limit = (front ?? canvas).insetBy(dx: -2, dy: -2)
+        let occluders = windows.prefix(index ?? windows.count)
         var hits: [CGRect] = []
-        for box in regions where box.contains(point) {
-            guard !Self.similar(box, canvas), !hits.contains(where: { Self.similar($0, box) }) else { continue }
+        func visible(_ box: CGRect) -> Bool {
+            limit.contains(box) && !Self.similar(box, front ?? canvas) &&
+                !occluders.contains { $0.intersects(box.insetBy(dx: 1, dy: 1)) }
+        }
+        func add(_ box: CGRect) {
+            guard box.contains(point), visible(box), !hits.contains(where: { Self.similar($0, box) }) else { return }
             hits.append(box)
         }
+        var preferred: CGRect?
+        var fullLine: CGRect?
+        for group in groups {
+            guard (group.block ?? group.paragraph).contains(point) else { continue }
+            if let block = group.block { add(block) }
+            if let image = group.attachment { add(image) }
+            let text = group.paragraph
+            guard text.contains(point), visible(text) else { continue }
+            if let line = group.lines.first(where: { $0.contains(point) }) {
+                fullLine = line
+                add(line)
+            }
+            add(text)
+            if group.prefersParagraph(at: point),
+               preferred.map({ text.width * text.height < $0.width * $0.height }) ?? true {
+                preferred = text
+            }
+        }
+        for box in regions where box.contains(point) {
+            // A word or cropped local fragment inside an assembled line should
+            // not introduce an extra, surprising wheel step.
+            if let fullLine, fullLine.insetBy(dx: -2, dy: -2).contains(box) { continue }
+            add(box)
+        }
         hits.sort { $0.width * $0.height < $1.width * $1.height }
+        if let front, front != canvas { hits.append(front) }
         hits.append(canvas)
-        return hits
+        return (hits, preferred)
     }
 
     private static func similar(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 3 && abs(a.minY - b.minY) <= 3 &&
         abs(a.maxX - b.maxX) <= 3 && abs(a.maxY - b.maxY) <= 3
-    }
-
-    private static func detect(image: CGImage, size: CGSize) -> [CGRect] {
-        // Use at most one sample per logical point and cap work on very large displays.
-        let scale = min(1, 1920 / max(size.width, size.height))
-        let w = min(image.width, Int((size.width * scale).rounded()))
-        let h = min(image.height, Int((size.height * scale).rounded()))
-        guard w >= 16, h >= 12, !Task.isCancelled,
-              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                                      bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
-                                      bitmapInfo: CGImageAlphaInfo.none.rawValue),
-              let data = context.data else { return [] }
-        context.interpolationQuality = .low
-        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-
-        let low = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: w * h)
-        let high = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: w * h)
-        defer { low.deallocate(); high.deallocate() }
-        func buffer(_ base: UnsafeMutableRawPointer?) -> vImage_Buffer {
-            vImage_Buffer(data: base, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
-        }
-
-        // A 3×3 max/min difference produces an outline on both light and dark themes.
-        var source = buffer(data)
-        var minima = buffer(low.baseAddress)
-        var maxima = buffer(high.baseAddress)
-        let flags = vImage_Flags(kvImageNoFlags)
-        let success = withExtendedLifetime(context) {
-            vImageMin_Planar8(&source, &minima, nil, 0, 0, 3, 3, flags) == kvImageNoError &&
-            vImageMax_Planar8(&source, &maxima, nil, 0, 0, 3, 3, flags) == kvImageNoError
-        }
-        guard success, !Task.isCancelled else { return [] }
-        for i in high.indices {
-            high[i] = Int(high[i]) - Int(low[i]) >= 12 ? 1 : 0
-        }
-
-        // Join neighbouring glyphs only in the second mask. Keeping the original
-        // contours separate prevents adjacent controls from becoming one target.
-        let joined = vImageMax_Planar8(&maxima, &minima, nil, 0, 0, 1, 9, flags) == kvImageNoError
-        let grid = SelectionGrid(width: w, height: h, xScale: size.width / CGFloat(w), yScale: size.height / CGFloat(h))
-        var result = grid.regions(in: high, joined: false)
-        if joined && !Task.isCancelled { result += grid.regions(in: low, joined: true) }
-        return result
-    }
-}
-
-private struct SelectionGrid {
-    let width: Int
-    let height: Int
-    let xScale: CGFloat
-    let yScale: CGFloat
-
-    /// Trace connected edges in horizontal runs. Work storage scales with
-    /// pending runs rather than the area of a large photograph or panel.
-    func regions(in mask: UnsafeMutableBufferPointer<UInt8>, joined: Bool) -> [CGRect] {
-        var result: [CGRect] = []
-        var stack: [Int] = []
-        for seed in mask.indices where mask[seed] == 1 {
-            if Task.isCancelled { return [] }
-            var left = width, right = 0, top = height, bottom = 0, count = 0
-            stack.append(seed)
-            while let pixel = stack.popLast() {
-                guard mask[pixel] == 1 else { continue }
-                let y = pixel / width, row = y * width
-                var x = pixel - row
-                while x > 0 && mask[row + x - 1] == 1 { x -= 1 }
-                let start = x
-                while x < width && mask[row + x] == 1 {
-                    let i = row + x
-                    mask[i] = 2
-                    if y > 0 && mask[i - width] == 1 && (x == start || mask[i - width - 1] != 1) {
-                        stack.append(i - width)
-                    }
-                    if y + 1 < height && mask[i + width] == 1 && (x == start || mask[i + width - 1] != 1) {
-                        stack.append(i + width)
-                    }
-                    x += 1
-                }
-                count += x - start
-                left = min(left, start)
-                right = max(right, x)
-                top = min(top, y)
-                bottom = max(bottom, y + 1)
-            }
-
-            // Undo the radius of each filter before converting to logical points.
-            let pad = joined ? 5 : 1
-            let w = right - left - 2 * pad, h = bottom - top - 2
-            let span = CGFloat(w) * xScale, depth = CGFloat(h) * yScale
-            guard span >= 18, depth >= 11, w >= 6, h >= 5 else { continue }
-            if joined {
-                // Restrict the joined mask to horizontal, text-like runs.
-                guard depth <= 60, span >= max(44, 2.2 * depth), count > w * h / 3 else { continue }
-            } else {
-                // Reject stray strokes and clusters that have no enclosing border.
-                guard count >= 2 * (w + h) else { continue }
-                let requiredX = max(2, w / 4), requiredY = max(2, h / 5)
-                let topCount = (left..<right).count { mask[top * width + $0] != 0 }
-                let bottomCount = (left..<right).count { mask[(bottom - 1) * width + $0] != 0 }
-                let leftCount = (top..<bottom).count { mask[$0 * width + left] != 0 }
-                let rightCount = (top..<bottom).count { mask[$0 * width + right - 1] != 0 }
-                guard min(topCount, bottomCount) >= requiredX, min(leftCount, rightCount) >= requiredY else { continue }
-            }
-            let minX = left == 0 ? 0 : left + pad
-            let maxX = right == width ? width : right - pad
-            let minY = top == 0 ? 0 : top + 1
-            let maxY = bottom == height ? height : bottom - 1
-            result.append(CGRect(x: CGFloat(minX) * xScale, y: CGFloat(minY) * yScale,
-                                 width: CGFloat(maxX - minX) * xScale, height: CGFloat(maxY - minY) * yScale))
-        }
-        return result
     }
 }
